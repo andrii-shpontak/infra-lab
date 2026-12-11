@@ -1,0 +1,8 @@
+# edge: TLS mode "internal": see the site blocks for where the certificate comes from.
+
+app.example.com {
+	tls internal # Caddy's own CA: a certificate no browser trusts
+	handle {
+		reverse_proxy web:3000
+	}
+}

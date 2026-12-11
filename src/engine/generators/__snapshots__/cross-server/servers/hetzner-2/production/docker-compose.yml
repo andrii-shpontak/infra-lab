@@ -1,0 +1,26 @@
+name: production
+services:
+  reachable:
+    image: node:22-alpine
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:3000:3000"
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+  hidden:
+    image: node:22-alpine
+    restart: unless-stopped
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+networks:
+  default: {}

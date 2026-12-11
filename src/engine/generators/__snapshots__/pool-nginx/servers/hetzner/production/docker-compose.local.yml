@@ -1,0 +1,39 @@
+# Local override: run this server setup on your laptop.
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up
+# - Apps become traefik/whoami, which answers with the request headers it received,
+#   so you can see what the proxy passed on (Host, X-Forwarded-For).
+# - Ports bind to 127.0.0.1: the private IPs of the real server do not exist here.
+# - Host ports below 1024 are moved up by 8000 (80 -> 8080, 443 -> 8443): they are often
+#   taken or privileged on a laptop.
+# - Proxies mount the *.local config that uses <host>.localhost names.
+services:
+  edge:
+    ports: !override
+      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8443:443"
+    volumes: !override
+      - "./edge/nginx.local.conf:/etc/nginx/nginx.conf:ro"
+  api:
+    image: traefik/whoami
+    build: !reset null
+    command: !reset null
+    healthcheck:
+      disable: true
+    environment:
+      WHOAMI_PORT_NUMBER: "3000"
+  api-2:
+    image: traefik/whoami
+    build: !reset null
+    command: !reset null
+    healthcheck:
+      disable: true
+    environment:
+      WHOAMI_PORT_NUMBER: "3000"
+  admin:
+    image: traefik/whoami
+    build: !reset null
+    command: !reset null
+    healthcheck:
+      disable: true
+    environment:
+      WHOAMI_PORT_NUMBER: "3000"

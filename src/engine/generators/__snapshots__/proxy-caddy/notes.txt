@@ -1,0 +1,3 @@
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.
+example.com is proxied by Cloudflare: turn the proxy on in the Cloudflare dashboard, the generated files do not configure it.
+www.example.com is a CNAME to example.net, which is outside this project: create the record at your DNS provider.

@@ -1,0 +1,14 @@
+# edge: dynamic configuration, Traefik reloads it when the file changes.
+http:
+  routers:
+    web-1:
+      rule: Host(`app.example.com`)
+      entryPoints:
+        - websecure
+      service: web-1
+      tls: {}
+  services:
+    web-1:
+      loadBalancer:
+        servers:
+          - url: http://web:3000

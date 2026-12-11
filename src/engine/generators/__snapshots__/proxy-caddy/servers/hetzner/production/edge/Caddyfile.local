@@ -1,0 +1,21 @@
+# edge for your laptop: *.localhost names resolve to 127.0.0.1 and Caddy issues a local certificate.
+
+example.com.localhost {
+	handle /api/* {
+		# api has 2 replicas: a plain upstream name is resolved once, so Caddy would use one of them.
+		reverse_proxy {
+			dynamic a api 3000
+			lb_policy round_robin
+		}
+	}
+	handle {
+		reverse_proxy web:80
+	}
+}
+
+# No host name: Caddy cannot get a certificate for it, so this block serves plain HTTP.
+:80 {
+	handle {
+		reverse_proxy web:80
+	}
+}

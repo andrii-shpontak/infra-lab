@@ -1,0 +1,32 @@
+name: production
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2025.1.0
+    command: tunnel --no-autoupdate run
+    restart: unless-stopped
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARED_TUNNEL_TOKEN}
+    networks:
+      - default
+  web:
+    image: node:22-alpine
+    restart: unless-stopped
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+  api:
+    image: node:22-alpine
+    restart: unless-stopped
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+networks:
+  default: {}

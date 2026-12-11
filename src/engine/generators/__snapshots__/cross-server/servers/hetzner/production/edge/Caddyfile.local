@@ -1,0 +1,14 @@
+# edge for your laptop: *.localhost names resolve to 127.0.0.1 and Caddy issues a local certificate.
+
+a.example.com.localhost {
+	handle {
+		reverse_proxy 203.0.113.3:3000
+	}
+}
+
+b.example.com.localhost {
+	handle {
+		# unreachable: see the audit
+		reverse_proxy hidden:3000
+	}
+}

@@ -1,0 +1,2 @@
+hetzner-2 wants 32 vCPU and 65536 MB, more than the largest size this generator knows (cx52): edit server_type by hand.
+www.example.com is a CNAME to example.net, which is outside this project: create the record at your DNS provider.

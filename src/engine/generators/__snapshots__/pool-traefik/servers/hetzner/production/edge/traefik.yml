@@ -1,0 +1,17 @@
+# edge: static configuration, read once at startup.
+# Replace the email: Let's Encrypt uses it for expiry notices.
+entryPoints:
+  web:
+    address: :80
+  websecure:
+    address: :443
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: you@example.com
+      storage: /letsencrypt/acme.json
+      httpChallenge:
+        entryPoint: web

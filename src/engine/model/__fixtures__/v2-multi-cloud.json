@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 2,
+  "id": "id-1",
+  "name": "Two clouds, one app",
+  "createdAt": "2026-12-08T10:00:00.000Z",
+  "updatedAt": "2026-12-08T10:00:00.000Z",
+  "graph": {
+    "nodes": [
+      {
+        "id": "id-3",
+        "name": "caddy",
+        "kind": "proxy",
+        "engine": "caddy",
+        "routes": [
+          {
+            "id": "id-6",
+            "host": "",
+            "pathPrefix": "/",
+            "targetId": "id-4",
+            "targetPort": 3000
+          }
+        ],
+        "variables": [],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 80,
+            "protocol": "http"
+          },
+          {
+            "address": "0.0.0.0",
+            "port": 443,
+            "protocol": "http"
+          }
+        ],
+        "placement": {
+          "hostId": "id-7",
+          "dockerNetworkIds": ["id-9"],
+          "publish": [
+            {
+              "hostAddress": "0.0.0.0",
+              "hostPort": 80,
+              "containerPort": 80,
+              "protocol": "tcp"
+            },
+            {
+              "hostAddress": "0.0.0.0",
+              "hostPort": 443,
+              "containerPort": 443,
+              "protocol": "tcp"
+            }
+          ]
+        }
+      },
+      {
+        "id": "id-4",
+        "name": "api",
+        "kind": "app",
+        "source": {
+          "type": "image",
+          "image": "node:22-alpine"
+        },
+        "startCommand": null,
+        "replicas": 1,
+        "healthcheck": null,
+        "resources": {
+          "cpu": 0.5,
+          "memoryMb": 512
+        },
+        "variables": [
+          {
+            "key": "NODE_ENV",
+            "value": "production",
+            "secret": false
+          },
+          {
+            "key": "DATABASE_URL",
+            "value": "${{postgres.DATABASE_URL}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 3000,
+            "protocol": "http"
+          }
+        ],
+        "placement": {
+          "hostId": "id-7",
+          "dockerNetworkIds": ["id-9"],
+          "publish": []
+        }
+      },
+      {
+        "id": "id-5",
+        "name": "postgres",
+        "kind": "database",
+        "engine": "postgres",
+        "version": "17",
+        "volume": {
+          "sizeGb": 10
+        },
+        "variables": [
+          {
+            "key": "POSTGRES_USER",
+            "value": "app",
+            "secret": false
+          },
+          {
+            "key": "POSTGRES_PASSWORD",
+            "value": "s1xxxxxxxxxxxxxxxxxxxxxx",
+            "secret": true
+          },
+          {
+            "key": "POSTGRES_DB",
+            "value": "app",
+            "secret": false
+          },
+          {
+            "key": "DATABASE_URL",
+            "value": "postgresql://${{POSTGRES_USER}}:${{POSTGRES_PASSWORD}}@${{HOST}}:${{PORT}}/${{POSTGRES_DB}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 5432,
+            "protocol": "tcp"
+          }
+        ],
+        "placement": {
+          "hostId": "id-10",
+          "dockerNetworkIds": ["id-12"],
+          "publish": []
+        }
+      }
+    ],
+    "hosts": [
+      {
+        "id": "id-7",
+        "name": "app-1",
+        "provider": "aws",
+        "region": "eu-central-1",
+        "size": {
+          "cpu": 2,
+          "memoryMb": 4096
+        },
+        "publicIp": "203.0.113.2",
+        "interfaces": [
+          {
+            "networkId": "id-15",
+            "ip": "10.100.0.2"
+          }
+        ],
+        "cloudFirewall": {
+          "enabled": true,
+          "inbound": [
+            {
+              "id": "id-8",
+              "ports": {
+                "from": 22,
+                "to": 22
+              },
+              "protocol": "tcp",
+              "source": "0.0.0.0/0",
+              "description": "SSH (launch wizard default)"
+            },
+            {
+              "id": "id-13",
+              "ports": {
+                "from": 80,
+                "to": 80
+              },
+              "protocol": "tcp",
+              "source": "0.0.0.0/0",
+              "description": "HTTP"
+            },
+            {
+              "id": "id-14",
+              "ports": {
+                "from": 443,
+                "to": 443
+              },
+              "protocol": "tcp",
+              "source": "0.0.0.0/0",
+              "description": "HTTPS"
+            }
+          ]
+        },
+        "hostFirewall": {
+          "enabled": false,
+          "inbound": []
+        },
+        "dockerNetworks": [
+          {
+            "id": "id-9",
+            "name": "default",
+            "cidr": "172.18.0.0/16"
+          }
+        ]
+      },
+      {
+        "id": "id-10",
+        "name": "db-1",
+        "provider": "hetzner",
+        "region": "fsn1",
+        "size": {
+          "cpu": 2,
+          "memoryMb": 4096
+        },
+        "publicIp": "203.0.113.3",
+        "interfaces": [
+          {
+            "networkId": "id-15",
+            "ip": "10.100.0.3"
+          }
+        ],
+        "cloudFirewall": {
+          "enabled": false,
+          "inbound": []
+        },
+        "hostFirewall": {
+          "enabled": false,
+          "inbound": []
+        },
+        "dockerNetworks": [
+          {
+            "id": "id-12",
+            "name": "default",
+            "cidr": "172.18.0.0/16"
+          }
+        ]
+      }
+    ],
+    "networks": [
+      {
+        "id": "id-15",
+        "name": "wg",
+        "kind": "wireguard",
+        "provider": null,
+        "cidr": "10.100.0.0/24"
+      }
+    ],
+    "dnsZones": [
+      {
+        "id": "id-16",
+        "domain": "example.com",
+        "provider": "cloudflare",
+        "records": [
+          {
+            "id": "id-17",
+            "name": "@",
+            "type": "A",
+            "value": "203.0.113.2",
+            "ttl": 1,
+            "proxied": true
+          },
+          {
+            "id": "id-18",
+            "name": "api",
+            "type": "A",
+            "value": "203.0.113.2",
+            "ttl": 1,
+            "proxied": true
+          }
+        ]
+      }
+    ]
+  },
+  "layout": {
+    "id-3": {
+      "x": 60,
+      "y": 160
+    },
+    "id-4": {
+      "x": 380,
+      "y": 160
+    },
+    "id-5": {
+      "x": 700,
+      "y": 160
+    }
+  }
+}

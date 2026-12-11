@@ -1,0 +1,45 @@
+name: production
+services:
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-data:/data
+      - edge-config:/config
+    networks:
+      - default
+  api:
+    image: node:22-alpine
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${API_JWT_SECRET}
+      DATABASE_URL: ${API_DATABASE_URL}
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+      DATABASE_URL: ${POSTGRES_DATABASE_URL}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - default
+networks:
+  default: {}
+volumes:
+  edge-config: {}
+  edge-data: {}
+  postgres-data: {}

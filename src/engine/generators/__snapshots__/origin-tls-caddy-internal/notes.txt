@@ -1,0 +1,4 @@
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.
+edge signs its certificates with Caddy's own CA (tls internal): no browser trusts it, which Cloudflare Full accepts and Full (strict) rejects with Error 526.
+example.com: the WAF and cache rules are not in Terraform (rulesets are not stable across provider versions): recreate them from dns/example.com/cloudflare.md.
+app.example.com is proxied by Cloudflare: turn the proxy on in the Cloudflare dashboard, the generated files do not configure it.

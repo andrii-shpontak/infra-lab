@@ -1,0 +1,5 @@
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.
+app-1 is not attached to a VPC subnet: Terraform puts it in the default VPC of eu-central-1. Attach it to a subnet in the editor to manage the network too.
+example.com is proxied by Cloudflare: turn the proxy on in the Cloudflare dashboard, the generated files do not configure it.
+api.example.com is proxied by Cloudflare: turn the proxy on in the Cloudflare dashboard, the generated files do not configure it.

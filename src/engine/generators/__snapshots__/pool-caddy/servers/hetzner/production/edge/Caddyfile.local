@@ -1,0 +1,22 @@
+# edge for your laptop: *.localhost names resolve to 127.0.0.1 and Caddy issues a local certificate.
+
+example.com.localhost {
+	handle {
+		reverse_proxy api:3000 api-2:3000 {
+			lb_policy least_conn
+			health_uri /health
+			health_interval 10s
+		}
+	}
+}
+
+admin.example.com.localhost {
+	handle {
+		# admin has 3 replicas: a plain upstream name is resolved once, so Caddy would use one of them.
+		# active health checks need a healthcheck path on the service: see the audit
+		reverse_proxy {
+			dynamic a admin 3000
+			lb_policy least_conn
+		}
+	}
+}

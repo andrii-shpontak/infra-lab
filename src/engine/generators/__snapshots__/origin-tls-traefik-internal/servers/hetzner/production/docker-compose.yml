@@ -1,0 +1,28 @@
+name: production
+services:
+  edge:
+    image: traefik:v3.3
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./edge/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./edge/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - edge-letsencrypt:/letsencrypt
+    networks:
+      - default
+  web:
+    image: node:22-alpine
+    restart: unless-stopped
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+networks:
+  default: {}
+volumes:
+  edge-letsencrypt: {}

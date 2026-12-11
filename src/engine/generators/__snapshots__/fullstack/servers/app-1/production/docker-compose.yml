@@ -1,0 +1,67 @@
+name: production
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - default
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+  api:
+    image: node:22-alpine
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${API_DATABASE_URL}
+      REDIS_URL: ${API_REDIS_URL}
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+      DATABASE_URL: ${POSTGRES_DATABASE_URL}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - default
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_REDIS_PASSWORD}
+      REDIS_URL: ${REDIS_REDIS_URL}
+    volumes:
+      - redis-data:/data
+    networks:
+      - default
+networks:
+  default: {}
+volumes:
+  caddy-config: {}
+  caddy-data: {}
+  postgres-data: {}
+  redis-data: {}

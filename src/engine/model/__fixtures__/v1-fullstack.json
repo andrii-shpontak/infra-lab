@@ -1,0 +1,234 @@
+{
+  "schemaVersion": 1,
+  "id": "9f281fef-535f-474c-a9b9-716ebaf7384f",
+  "name": "Full stack",
+  "createdAt": "2026-12-08T15:33:02.364Z",
+  "updatedAt": "2026-12-08T15:33:07.891Z",
+  "graph": {
+    "nodes": [
+      {
+        "id": "033be721-157e-454a-9e05-06eb9d8c0196",
+        "name": "caddy",
+        "variables": [],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 80,
+            "protocol": "http"
+          },
+          {
+            "address": "0.0.0.0",
+            "port": 443,
+            "protocol": "http"
+          }
+        ],
+        "kind": "proxy",
+        "engine": "caddy",
+        "routes": [
+          {
+            "id": "913f110c-16de-4ae1-99ed-20e8d5bffa4c",
+            "host": "",
+            "pathPrefix": "/",
+            "targetId": "2d6a70a7-e792-4150-9e79-9788505d8f43",
+            "targetPort": 80
+          },
+          {
+            "id": "d72fd90c-3a7a-416e-bb55-de7b41de88f2",
+            "host": "",
+            "pathPrefix": "/api",
+            "targetId": "4d6d8fdf-f0a8-4c60-8c4c-753f2e8f281a",
+            "targetPort": 3000
+          }
+        ]
+      },
+      {
+        "id": "2d6a70a7-e792-4150-9e79-9788505d8f43",
+        "name": "web",
+        "variables": [],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 80,
+            "protocol": "http"
+          }
+        ],
+        "kind": "app",
+        "source": {
+          "type": "image",
+          "image": "nginx:alpine"
+        },
+        "startCommand": null,
+        "replicas": 1,
+        "healthcheck": null,
+        "resources": {
+          "cpu": 0.5,
+          "memoryMb": 512
+        }
+      },
+      {
+        "id": "4d6d8fdf-f0a8-4c60-8c4c-753f2e8f281a",
+        "name": "api",
+        "variables": [
+          {
+            "key": "NODE_ENV",
+            "value": "production",
+            "secret": false
+          },
+          {
+            "key": "DATABASE_URL",
+            "value": "${{db.DATABASE_URL}}",
+            "secret": false
+          },
+          {
+            "key": "REDIS_URL",
+            "value": "${{redis.REDIS_URL}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 3000,
+            "protocol": "http"
+          }
+        ],
+        "kind": "app",
+        "source": {
+          "type": "image",
+          "image": "node:22-alpine"
+        },
+        "startCommand": null,
+        "replicas": 1,
+        "healthcheck": null,
+        "resources": {
+          "cpu": 0.5,
+          "memoryMb": 512
+        }
+      },
+      {
+        "id": "9edd72ea-be67-4c55-a8cd-e6506403ba93",
+        "name": "db",
+        "variables": [
+          {
+            "key": "POSTGRES_USER",
+            "value": "app",
+            "secret": false
+          },
+          {
+            "key": "POSTGRES_PASSWORD",
+            "value": "f61ivZ1Lfw479h9nNiJ5VZkK",
+            "secret": true
+          },
+          {
+            "key": "POSTGRES_DB",
+            "value": "app",
+            "secret": false
+          },
+          {
+            "key": "DATABASE_URL",
+            "value": "postgresql://${{POSTGRES_USER}}:${{POSTGRES_PASSWORD}}@${{HOST}}:${{PORT}}/${{POSTGRES_DB}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 5432,
+            "protocol": "tcp"
+          }
+        ],
+        "kind": "database",
+        "engine": "postgres",
+        "version": "17",
+        "volume": {
+          "sizeGb": 10
+        }
+      },
+      {
+        "id": "f37baa55-1e89-413b-9cfc-ba4f4f2d06af",
+        "name": "redis",
+        "variables": [
+          {
+            "key": "REDIS_PASSWORD",
+            "value": "Sifwtox0hgwLXaQrNg8wJdFS",
+            "secret": true
+          },
+          {
+            "key": "REDIS_URL",
+            "value": "redis://default:${{REDIS_PASSWORD}}@${{HOST}}:${{PORT}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 6379,
+            "protocol": "tcp"
+          }
+        ],
+        "kind": "database",
+        "engine": "redis",
+        "version": "8",
+        "volume": {
+          "sizeGb": 1
+        }
+      },
+      {
+        "id": "ddab684c-9a1b-4366-80f5-ff765bf931df",
+        "name": "app",
+        "variables": [
+          {
+            "key": "NODE_ENV",
+            "value": "production",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 3000,
+            "protocol": "http"
+          }
+        ],
+        "kind": "app",
+        "source": {
+          "type": "image",
+          "image": "node:22-alpine"
+        },
+        "startCommand": null,
+        "replicas": 1,
+        "healthcheck": null,
+        "resources": {
+          "cpu": 0.5,
+          "memoryMb": 512
+        }
+      }
+    ]
+  },
+  "layout": {
+    "033be721-157e-454a-9e05-06eb9d8c0196": {
+      "x": 60,
+      "y": 200
+    },
+    "2d6a70a7-e792-4150-9e79-9788505d8f43": {
+      "x": 380,
+      "y": 201.93548387096774
+    },
+    "4d6d8fdf-f0a8-4c60-8c4c-753f2e8f281a": {
+      "x": 380,
+      "y": 340
+    },
+    "9edd72ea-be67-4c55-a8cd-e6506403ba93": {
+      "x": 720,
+      "y": 260
+    },
+    "f37baa55-1e89-413b-9cfc-ba4f4f2d06af": {
+      "x": 720,
+      "y": 420
+    },
+    "ddab684c-9a1b-4366-80f5-ff765bf931df": {
+      "x": 390,
+      "y": 244.5
+    }
+  }
+}

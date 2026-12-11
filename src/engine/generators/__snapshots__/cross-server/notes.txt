@@ -1,0 +1,3 @@
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.
+edge cannot reach hidden:3000 for b.example.com/: the config keeps the Docker name as a placeholder. See the audit.
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.

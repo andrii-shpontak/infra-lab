@@ -1,0 +1,1 @@
+eks: Terraform creates the EKS control plane only. Node groups (default) need an IAM node role and aws_eks_node_group: see https://docs.aws.amazon.com/eks/latest/userguide/create-managed-node-group.html.

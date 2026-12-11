@@ -1,0 +1,14 @@
+# edge: Caddy requests and renews HTTPS certificates for every named site by itself.
+
+a.example.com {
+	handle {
+		reverse_proxy 203.0.113.3:3000
+	}
+}
+
+b.example.com {
+	handle {
+		# unreachable: see the audit
+		reverse_proxy hidden:3000
+	}
+}

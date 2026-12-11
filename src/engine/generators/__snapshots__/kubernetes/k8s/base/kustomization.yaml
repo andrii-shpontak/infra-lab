@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - api/deployment.yaml
+  - api/service.yaml
+  - api/configmap.yaml
+  - api/secret.yaml
+  - hpa-api.yaml
+  - postgres/statefulset.yaml
+  - postgres/service.yaml
+  - postgres/configmap.yaml
+  - postgres/secret.yaml
+  - ingress.yaml
+  - networkpolicy-default-deny-ingress.yaml
+  - networkpolicy-postgres-ingress.yaml
+  - networkpolicy-api-ingress.yaml

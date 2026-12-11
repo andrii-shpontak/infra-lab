@@ -1,0 +1,3 @@
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.
+app.example.com is a CNAME to alb-id13.eu-central-1.elb.amazonaws.com, which is outside this project: create the record at your DNS provider.
+postgres runs on RDS (rds), so it is not in any compose file. Clients connect to rds.id17.eu-central-1.rds.amazonaws.com, which is what the HOST variable of the database resolves to.

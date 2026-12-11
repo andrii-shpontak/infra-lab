@@ -1,0 +1,11 @@
+# caddy for your laptop: *.localhost names resolve to 127.0.0.1 and Caddy issues a local certificate.
+
+# No host name: Caddy cannot get a certificate for it, so this block serves plain HTTP.
+:80 {
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	handle {
+		reverse_proxy web:80
+	}
+}

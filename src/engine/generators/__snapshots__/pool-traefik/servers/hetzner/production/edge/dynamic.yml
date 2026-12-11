@@ -1,0 +1,33 @@
+# edge: dynamic configuration, Traefik reloads it when the file changes.
+http:
+  routers:
+    api-1:
+      rule: Host(`example.com`)
+      entryPoints:
+        - websecure
+      service: api-1
+      tls:
+        certResolver: letsencrypt
+    admin-2:
+      rule: Host(`admin.example.com`)
+      entryPoints:
+        - websecure
+      service: admin-2
+      tls:
+        certResolver: letsencrypt
+  services:
+    api-1:
+      loadBalancer:
+        servers:
+          - url: http://api:3000
+          - url: http://api-2:3000
+        healthCheck:
+          path: /health
+          interval: 10s
+          timeout: 3s
+        sticky:
+          cookie: {}
+    admin-2:
+      loadBalancer:
+        servers:
+          - url: http://admin:3000

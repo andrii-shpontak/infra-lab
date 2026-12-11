@@ -1,0 +1,32 @@
+name: production
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - default
+  api:
+    image: node:22-alpine
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${API_DATABASE_URL}
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+networks:
+  default: {}
+volumes:
+  caddy-config: {}
+  caddy-data: {}

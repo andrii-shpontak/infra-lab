@@ -1,0 +1,25 @@
+name: production-undeployed
+services:
+  api:
+    image: node:22-alpine
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${API_DATABASE_URL}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+      DATABASE_URL: ${POSTGRES_DATABASE_URL}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+volumes:
+  postgres-data: {}

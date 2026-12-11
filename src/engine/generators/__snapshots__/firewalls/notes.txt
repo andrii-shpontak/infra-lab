@@ -1,0 +1,2 @@
+ec2 is not attached to a VPC subnet: Terraform puts it in the default VPC of eu-central-1. Attach it to a subnet in the editor to manage the network too.
+homelab is a home server: Terraform does not manage it, so it has no resources in terraform/.

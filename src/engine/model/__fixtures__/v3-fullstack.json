@@ -1,0 +1,281 @@
+{
+  "schemaVersion": 3,
+  "id": "id-1",
+  "name": "Full stack",
+  "createdAt": "2026-12-09T10:00:00.000Z",
+  "updatedAt": "2026-12-09T10:00:00.000Z",
+  "graph": {
+    "environments": [
+      {
+        "id": "id-2",
+        "name": "production",
+        "tier": "production"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "id-3",
+        "name": "caddy",
+        "kind": "proxy",
+        "environmentId": "id-2",
+        "engine": "caddy",
+        "routes": [
+          {
+            "id": "id-8",
+            "host": "",
+            "pathPrefix": "/",
+            "targetId": "id-4",
+            "targetPort": 80
+          },
+          {
+            "id": "id-9",
+            "host": "",
+            "pathPrefix": "/api",
+            "targetId": "id-5",
+            "targetPort": 3000
+          }
+        ],
+        "variables": [],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 80,
+            "protocol": "http"
+          },
+          {
+            "address": "0.0.0.0",
+            "port": 443,
+            "protocol": "http"
+          }
+        ],
+        "placement": {
+          "hostId": "id-10",
+          "dockerNetworkIds": ["id-12"],
+          "publish": [
+            {
+              "hostAddress": "0.0.0.0",
+              "hostPort": 80,
+              "containerPort": 80,
+              "protocol": "tcp"
+            },
+            {
+              "hostAddress": "0.0.0.0",
+              "hostPort": 443,
+              "containerPort": 443,
+              "protocol": "tcp"
+            }
+          ]
+        }
+      },
+      {
+        "id": "id-4",
+        "name": "web",
+        "kind": "app",
+        "environmentId": "id-2",
+        "source": {
+          "type": "image",
+          "image": "nginx:alpine"
+        },
+        "startCommand": null,
+        "replicas": 1,
+        "healthcheck": null,
+        "resources": {
+          "cpu": 0.5,
+          "memoryMb": 512
+        },
+        "variables": [],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 80,
+            "protocol": "http"
+          }
+        ],
+        "placement": {
+          "hostId": "id-10",
+          "dockerNetworkIds": ["id-12"],
+          "publish": []
+        }
+      },
+      {
+        "id": "id-5",
+        "name": "api",
+        "kind": "app",
+        "environmentId": "id-2",
+        "source": {
+          "type": "image",
+          "image": "node:22-alpine"
+        },
+        "startCommand": null,
+        "replicas": 1,
+        "healthcheck": null,
+        "resources": {
+          "cpu": 0.5,
+          "memoryMb": 512
+        },
+        "variables": [
+          {
+            "key": "NODE_ENV",
+            "value": "production",
+            "secret": false
+          },
+          {
+            "key": "DATABASE_URL",
+            "value": "${{postgres.DATABASE_URL}}",
+            "secret": false
+          },
+          {
+            "key": "REDIS_URL",
+            "value": "${{redis.REDIS_URL}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 3000,
+            "protocol": "http"
+          }
+        ],
+        "placement": {
+          "hostId": "id-10",
+          "dockerNetworkIds": ["id-12"],
+          "publish": []
+        }
+      },
+      {
+        "id": "id-6",
+        "name": "postgres",
+        "kind": "database",
+        "environmentId": "id-2",
+        "engine": "postgres",
+        "version": "17",
+        "volume": {
+          "sizeGb": 10
+        },
+        "variables": [
+          {
+            "key": "POSTGRES_USER",
+            "value": "app",
+            "secret": false
+          },
+          {
+            "key": "POSTGRES_PASSWORD",
+            "value": "s1xxxxxxxxxxxxxxxxxxxxxx",
+            "secret": true
+          },
+          {
+            "key": "POSTGRES_DB",
+            "value": "app",
+            "secret": false
+          },
+          {
+            "key": "DATABASE_URL",
+            "value": "postgresql://${{POSTGRES_USER}}:${{POSTGRES_PASSWORD}}@${{HOST}}:${{PORT}}/${{POSTGRES_DB}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 5432,
+            "protocol": "tcp"
+          }
+        ],
+        "placement": {
+          "hostId": "id-10",
+          "dockerNetworkIds": ["id-12"],
+          "publish": []
+        }
+      },
+      {
+        "id": "id-7",
+        "name": "redis",
+        "kind": "database",
+        "environmentId": "id-2",
+        "engine": "redis",
+        "version": "8",
+        "volume": {
+          "sizeGb": 1
+        },
+        "variables": [
+          {
+            "key": "REDIS_PASSWORD",
+            "value": "s2xxxxxxxxxxxxxxxxxxxxxx",
+            "secret": true
+          },
+          {
+            "key": "REDIS_URL",
+            "value": "redis://default:${{REDIS_PASSWORD}}@${{HOST}}:${{PORT}}",
+            "secret": false
+          }
+        ],
+        "listen": [
+          {
+            "address": "0.0.0.0",
+            "port": 6379,
+            "protocol": "tcp"
+          }
+        ],
+        "placement": {
+          "hostId": "id-10",
+          "dockerNetworkIds": ["id-12"],
+          "publish": []
+        }
+      }
+    ],
+    "hosts": [
+      {
+        "id": "id-10",
+        "name": "app-1",
+        "provider": "hetzner",
+        "region": "fsn1",
+        "size": {
+          "cpu": 2,
+          "memoryMb": 4096
+        },
+        "publicIp": "203.0.113.2",
+        "interfaces": [],
+        "cloudFirewall": {
+          "enabled": false,
+          "inbound": []
+        },
+        "hostFirewall": {
+          "enabled": false,
+          "inbound": []
+        },
+        "dockerNetworks": [
+          {
+            "id": "id-12",
+            "name": "default",
+            "cidr": "172.18.0.0/16"
+          }
+        ]
+      }
+    ],
+    "networks": [],
+    "dnsZones": []
+  },
+  "layout": {
+    "id-3": {
+      "x": 60,
+      "y": 200
+    },
+    "id-4": {
+      "x": 380,
+      "y": 60
+    },
+    "id-5": {
+      "x": 380,
+      "y": 340
+    },
+    "id-6": {
+      "x": 720,
+      "y": 260
+    },
+    "id-7": {
+      "x": 720,
+      "y": 420
+    }
+  }
+}

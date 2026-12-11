@@ -1,0 +1,14 @@
+# edge for your laptop: *.localhost names and Traefik's built-in self-signed certificate (curl -k).
+http:
+  routers:
+    web-1:
+      rule: Host(`app.example.com.localhost`)
+      entryPoints:
+        - websecure
+      service: web-1
+      tls: {}
+  services:
+    web-1:
+      loadBalancer:
+        servers:
+          - url: http://web:3000

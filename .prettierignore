@@ -1,0 +1,7 @@
+dist
+node_modules
+coverage
+package-lock.json
+docs
+.omc
+src/engine/generators/__snapshots__

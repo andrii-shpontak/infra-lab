@@ -1,0 +1,33 @@
+# edge for your laptop: *.localhost names and Traefik's built-in self-signed certificate (curl -k).
+http:
+  routers:
+    api-1:
+      rule: Host(`example.com.localhost`) && PathPrefix(`/api`)
+      entryPoints:
+        - websecure
+      service: api-1
+      tls: {}
+    web-2:
+      rule: Host(`example.com.localhost`)
+      entryPoints:
+        - websecure
+      service: web-2
+      tls: {}
+    web-3:
+      rule: PathPrefix(`/`)
+      entryPoints:
+        - web
+      service: web-3
+  services:
+    api-1:
+      loadBalancer:
+        servers:
+          - url: http://api:3000
+    web-2:
+      loadBalancer:
+        servers:
+          - url: http://web:80
+    web-3:
+      loadBalancer:
+        servers:
+          - url: http://web:80

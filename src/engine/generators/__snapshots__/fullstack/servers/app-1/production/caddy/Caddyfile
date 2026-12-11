@@ -1,0 +1,11 @@
+# caddy: Caddy requests and renews HTTPS certificates for every named site by itself.
+
+# No host name: Caddy cannot get a certificate for it, so this block serves plain HTTP.
+:80 {
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	handle {
+		reverse_proxy web:80
+	}
+}

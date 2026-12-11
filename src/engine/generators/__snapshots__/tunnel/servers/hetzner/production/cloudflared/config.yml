@@ -1,0 +1,13 @@
+# cloudflared: configuration for a locally managed tunnel.
+# The compose file runs the connector with a token (a remotely managed tunnel): its
+# ingress rules live in Zero Trust > Networks > Tunnels > Public hostname. This file is
+# the same rules as text, for `cloudflared tunnel --config config.yml run`.
+tunnel: cloudflared
+credentials-file: /etc/cloudflared/cloudflared.json
+ingress:
+  - hostname: app.example.com
+    service: http://web:3000
+  - hostname: api.example.com
+    path: ^/v1
+    service: http://api:3000
+  - service: http_status:404

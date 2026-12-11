@@ -1,0 +1,4 @@
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.
+edge serves a Cloudflare Origin CA certificate: create one in Cloudflare (SSL/TLS > Origin Server > Create Certificate) and save the certificate and private key as edge/origin.pem and origin-key.pem next to the compose file. Only Cloudflare trusts it, so direct visitors see a certificate warning.
+example.com: the WAF and cache rules are not in Terraform (rulesets are not stable across provider versions): recreate them from dns/example.com/cloudflare.md.
+app.example.com is proxied by Cloudflare: turn the proxy on in the Cloudflare dashboard, the generated files do not configure it.

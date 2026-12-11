@@ -1,0 +1,9 @@
+# edge: TLS mode "origin-ca": see the site blocks for where the certificate comes from.
+
+app.example.com {
+	# Put the Cloudflare Origin CA certificate and key next to this file (see the notes).
+	tls /etc/caddy/origin.pem /etc/caddy/origin-key.pem
+	handle {
+		reverse_proxy web:3000
+	}
+}
