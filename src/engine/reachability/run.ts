@@ -28,6 +28,8 @@ export interface Run {
   albTarget: boolean;
   /** Set while the request is on the Cloudflare edge's connection to the origin. */
   edge: { sslMode: CloudflareSslMode } | null;
+  /** Set for a Let's Encrypt validation probe. */
+  acme: boolean;
 }
 
 /** Who the packet looks like to the first firewall it meets. */

@@ -3,6 +3,7 @@ import { resolveNodeVariables } from '../variables/resolve';
 import type {
   AppNode,
   DatabaseEngine,
+  DatabaseNode,
   InfraGraph,
   InfraNode,
   PortPublish,
@@ -160,6 +161,131 @@ function localProxyVolumes(proxy: ProxyNode): Scalar[] {
   return [...files[proxy.engine], ...named].map(quoted);
 }
 
+const BACKUP_IMAGE = 'prodrigestivill/postgres-backup-local';
+const OFFSITE_IMAGE = 'rclone/rclone:1';
+
+/**
+ * With an off-site copy the local volume is only a staging area for the uploader, so it keeps a few
+ * hours of hourly dumps instead of the whole retention window.
+ */
+export const OFFSITE_STAGING_MINS = 360;
+
+/** Only postgres has a sidecar; other engines get a README line with their dump command. */
+export const hasBackupSidecar = (node: InfraNode): boolean =>
+  node.kind === 'database' && node.engine === 'postgres' && node.backup !== null;
+
+/** The dumps go to a named volume, also when the off-site uploader reads them from there. */
+export const hasBackupVolume = (node: InfraNode): boolean =>
+  hasBackupSidecar(node) &&
+  node.kind === 'database' &&
+  node.backup?.destination !== 'host-directory';
+
+export const hasOffsiteUploader = (node: InfraNode): boolean =>
+  hasBackupSidecar(node) &&
+  node.kind === 'database' &&
+  node.backup?.destination === 'object-storage';
+
+export const backupServiceName = (db: DatabaseNode): string => `${db.name}-backup`;
+
+export const offsiteServiceName = (db: DatabaseNode): string => `${db.name}-offsite`;
+
+export const offsiteBucket = (group: Group, db: DatabaseNode): string =>
+  `${group.environment.name}-${db.name}-backups`;
+
+/** The sidecar reads the same variables as the database, so a rotated password reaches both. */
+function backupServices(
+  db: DatabaseNode,
+  group: Group,
+  environment: Record<string, string>,
+  networkNames: string[],
+  secrets: EnvSecret[],
+): { services: Record<string, Record<string, unknown>>; volume: string | null } {
+  const backup = db.backup;
+  if (backup === null) throw new Error(`${db.name} has no backup`);
+  const major = db.version.split('.')[0] ?? db.version;
+  const hourly = backup.schedule === 'hourly';
+  const offsite = backup.destination === 'object-storage';
+  const days = backup.retentionDays;
+  // The image keeps 4 weekly and 6 monthly copies unless told otherwise; 0 leaves only the day or two the hard links overlap.
+  const keep: Record<string, unknown> = {
+    BACKUP_KEEP_DAYS: quoted(String(offsite ? 1 : days)),
+    BACKUP_KEEP_WEEKS: quoted('0'),
+    BACKUP_KEEP_MONTHS: quoted('0'),
+  };
+  if (hourly)
+    keep['BACKUP_KEEP_MINS'] = quoted(String(offsite ? OFFSITE_STAGING_MINS : days * 1440));
+  const service: Record<string, unknown> = {
+    image: `${BACKUP_IMAGE}:${major}`,
+    restart: 'unless-stopped',
+    environment: {
+      SCHEDULE: hourly ? '@hourly' : '@daily',
+      ...keep,
+      POSTGRES_HOST: db.name,
+      POSTGRES_USER: environment['POSTGRES_USER'] ?? 'postgres',
+      POSTGRES_PASSWORD: environment['POSTGRES_PASSWORD'] ?? '',
+      POSTGRES_DB: environment['POSTGRES_DB'] ?? 'postgres',
+    },
+  };
+  const volume = backup.destination === 'host-directory' ? null : `${db.name}-backups`;
+  service['volumes'] = [
+    volume === null
+      ? `/var/backups/${group.environment.name}-${db.name}:/backups`
+      : `${volume}:/backups`,
+  ];
+  service['depends_on'] = [db.name];
+  // A copy: sharing the array would make the YAML writer emit anchors and aliases.
+  if (networkNames.length > 0) service['networks'] = [...networkNames];
+  const services = { [backupServiceName(db)]: service };
+  if (!offsite) return { services, volume };
+
+  const prefix = envPrefix(db.name);
+  secrets.push(
+    {
+      node: db,
+      name: `${prefix}_S3_PROVIDER`,
+      value: 'AWS',
+      comment:
+        'rclone S3 provider: AWS, Cloudflare (R2), Minio, or Other for Hetzner and other S3-compatible storage.',
+    },
+    {
+      node: db,
+      name: `${prefix}_S3_ENDPOINT`,
+      value: '',
+      comment: 'Backup bucket endpoint: leave empty for AWS S3, set it for Hetzner, R2 or MinIO.',
+    },
+    {
+      node: db,
+      name: `${prefix}_S3_ACCESS_KEY_ID`,
+      value: '',
+      comment: 'Access key of an account that may only write to the backup bucket.',
+    },
+    { node: db, name: `${prefix}_S3_SECRET_ACCESS_KEY`, value: '' },
+  );
+  const target = `offsite:${offsiteBucket(group, db)}/${db.name}`;
+  const uploader: Record<string, unknown> = {
+    image: OFFSITE_IMAGE,
+    restart: 'unless-stopped',
+    entrypoint: ['/bin/sh', '-c'],
+    // One argument: compose would split a plain string into words and `sh -c` would run only the first.
+    command: [
+      `while true; do rclone copy --skip-links /backups ${target} && rclone delete --min-age ${String(days)}d ${target}; sleep ${hourly ? '3600' : '86400'}; done`,
+    ],
+    environment: {
+      RCLONE_CONFIG_OFFSITE_TYPE: 's3',
+      RCLONE_CONFIG_OFFSITE_PROVIDER: `\${${prefix}_S3_PROVIDER}`,
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: `\${${prefix}_S3_ACCESS_KEY_ID}`,
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: `\${${prefix}_S3_SECRET_ACCESS_KEY}`,
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: `\${${prefix}_S3_ENDPOINT}`,
+      RCLONE_CONFIG_OFFSITE_REGION: 'eu-central-1',
+    },
+    volumes: [`${db.name}-backups:/backups:ro`],
+    depends_on: [backupServiceName(db)],
+  };
+  if (networkNames.length > 0) uploader['networks'] = [...networkNames];
+  services[offsiteServiceName(db)] = uploader;
+  return { services, volume };
+}
+
 function appService(app: AppNode, notes: GeneratorNote[]): Record<string, unknown> {
   const service: Record<string, unknown> = {};
   if (app.source.type === 'image') {
@@ -254,8 +380,22 @@ function composeServices(
         },
       };
       service['deploy'] = deploy;
+      if (node.logging !== null) {
+        service['logging'] = {
+          driver: 'json-file',
+          options: {
+            'max-size': quoted(`${String(node.logging.maxSizeMb)}m`),
+            'max-file': quoted(String(node.logging.maxFiles)),
+          },
+        };
+      }
     }
     services[node.name] = service;
+    if (node.kind === 'database' && hasBackupSidecar(node)) {
+      const sidecar = backupServices(node, group, environment, networkNames, secrets);
+      Object.assign(services, sidecar.services);
+      if (sidecar.volume !== null) volumes.add(sidecar.volume);
+    }
   }
   return { services, networks, volumes };
 }
@@ -287,10 +427,16 @@ function localServices(group: Group): Record<string, unknown> {
   return services;
 }
 
-function spansFor(lines: string[], nodes: InfraNode[]): LineSpan[] {
+function spansFor(lines: string[], nodes: InfraNode[], withBackups: boolean): LineSpan[] {
   const parent = lines.findIndex((line) => line === 'services:');
   if (parent === -1) return [];
-  return entrySpans(lines, parent, nodes.map(serviceAt), 0);
+  // The sidecar is a second entry under the same node, and spans are matched by order.
+  const locations = nodes.flatMap((node) =>
+    withBackups && hasBackupSidecar(node)
+      ? [serviceAt(node), serviceAt(node), ...(hasOffsiteUploader(node) ? [serviceAt(node)] : [])]
+      : [serviceAt(node)],
+  );
+  return entrySpans(lines, parent, locations, 0);
 }
 
 export function composeFiles(
@@ -340,11 +486,11 @@ export function composeFiles(
   return {
     compose: {
       content: `${lines.join('\n')}\n`,
-      spans: spansFor(lines, group.nodes),
+      spans: spansFor(lines, group.nodes, true),
     },
     local: {
       content: `${localLines.join('\n')}\n`,
-      spans: spansFor(localLines, localNodes),
+      spans: spansFor(localLines, localNodes, false),
     },
     secrets,
   };

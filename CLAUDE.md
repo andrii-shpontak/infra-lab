@@ -6,7 +6,8 @@
 
 ## Стан
 
-M0–M10 готові (каркас, Service view, Topology view, trace і аудит, середовища, генератори й експорт, місії 1–8, runtime-симуляція, chaos і деплой із місіями 9–11, Cloudflare (SSL, WAF, кеш, Tunnel) і AWS (VPC, NAT, ALB, RDS) з місіями 12–13, Kubernetes з маніфестами й місіями 14–15, Terraform, PGlite SQL, посилання з проєктом, симульований термінал і місія 16). План виконано; далі — покращення з фінального аналізу. Контракти етапів —
+M0–M10 готові (каркас, Service view, Topology view, trace і аудит, середовища, генератори й експорт, місії 1–8, runtime-симуляція, chaos і деплой із місіями 9–11, Cloudflare (SSL, WAF, кеш, Tunnel) і AWS (VPC, NAT, ALB, RDS) з місіями 12–13, Kubernetes з маніфестами й місіями 14–15, Terraform, PGlite SQL, посилання з проєктом, симульований термінал і місія 16). План виконано. Після нього W1 (контракт `docs/contracts/W1-incidents-diagnose-packet.md`): генератор аварій, режим «спершу діагноз» з балами, анімований пакет на топології і вкладка Changes з diff згенерованих файлів. Далі W2 (контракт `docs/contracts/W2-logs-verify-acme-cost-demo-import-iptables.md`): `docker logs` і `iptables -S` у терміналі, verify.sh + CI зі справжніми інструментами, ACME і місія 17, панель вартості, 60-секундне демо, імпорт Caddyfile/nginx.conf.
+Потім W3 (контракт `docs/contracts/W3-resources-backups-certmanager-mobile-debrief.md`): памʼять і диск сервера, місії 18–20 (OOM, повний диск, бекапи), cert-manager для Ingress, мобільна версія, розбір після місії. Контракти етапів —
 `docs/contracts/`. GitHub-репозиторію ще немає: без remote,
 комітів і пушів.
 

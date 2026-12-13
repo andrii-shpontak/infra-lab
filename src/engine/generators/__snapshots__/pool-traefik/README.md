@@ -16,6 +16,7 @@ servers/
         dynamic.local.yml
         dynamic.yml
         traefik.yml
+      verify.sh
 terraform/
   README.md
   hetzner.tf
@@ -31,6 +32,12 @@ terraform/
 ```sh
 cd servers/hetzner/production
 docker compose -f docker-compose.yml -f docker-compose.local.yml up
+```
+
+Or let `verify.sh` do all of it: it validates the configs with the real tools, starts the stack, runs the checks below and tears everything down again (`bash verify.sh` if the file is not executable).
+
+```sh
+./verify.sh
 ```
 
 In another terminal:

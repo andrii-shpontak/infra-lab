@@ -2,9 +2,24 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { runCommand, type TerminalContext } from '../../engine';
 import { labStore, useActiveEnvironment, useLab } from '../../store';
 import { inputClass } from '../fields';
+import { simStore } from '../simulate/simStore';
 import { useTerminal, type TerminalEntry } from './terminalStore';
 
 const LAPTOP = 'laptop';
+
+const MAX_FIRST_LINE = 160;
+
+/**
+ * Comment lines (`# why:` notes) come after the real output, so they are not the headline.
+ * A long successful output opens with a table header that says nothing about the result.
+ */
+function firstLineOf(output: string, ok: boolean): string | undefined {
+  const lines = output.split('\n').map((line) => line.trim());
+  const content = lines.filter((l) => l !== '' && !l.startsWith('#'));
+  if (ok && content.length > 2) return undefined;
+  const line = content[0] ?? lines.find((l) => l !== '');
+  return line?.slice(0, MAX_FIRST_LINE);
+}
 
 function Output({ entry }: { entry: TerminalEntry }) {
   const { result } = entry;
@@ -79,8 +94,18 @@ export function TerminalPanel() {
       vantage: host === undefined ? { kind: 'laptop' } : { kind: 'host', hostId: host.id },
       laptopIp,
       environmentId: environment?.id ?? null,
+      simEvents: simStore.getState().events,
     };
-    useTerminal.getState().run(key, prompt, draft, runCommand(context, draft));
+    const result = runCommand(context, draft);
+    useTerminal.getState().run(key, prompt, draft, result);
+    if (draft.trim() !== '' && !result.clear) {
+      labStore.getState().recordJournal({
+        kind: 'command',
+        text: `${host === undefined ? 'laptop' : host.name}$ ${draft.trim()}`,
+        ok: result.failure === null,
+        firstLine: firstLineOf(result.output, result.failure === null),
+      });
+    }
     setDraft('');
     setCursor(null);
   };
@@ -107,7 +132,7 @@ export function TerminalPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 py-1.5">
+      <div className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 py-1.5 max-md:flex-wrap">
         <label className="flex items-center gap-2 text-xs text-white/55">
           Host
           <select

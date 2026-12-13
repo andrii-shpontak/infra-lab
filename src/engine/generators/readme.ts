@@ -1,5 +1,6 @@
 import { fqdnOf } from '../graph/derived';
-import type { InfraGraph, ProxyNode } from '../model/types';
+import { resolveNodeVariables } from '../variables/resolve';
+import type { DatabaseNode, InfraGraph, ProxyNode } from '../model/types';
 import {
   composeProjectName,
   dockerNetworksOf,
@@ -7,7 +8,7 @@ import {
   RESERVED_NETWORK_NAMES,
   type Group,
 } from './groups';
-import { localHostPort } from './compose';
+import { backupServiceName, localHostPort, offsiteBucket, offsiteServiceName } from './compose';
 import { localHost } from './routes';
 import type { GeneratorNote } from './types';
 
@@ -38,8 +39,12 @@ function localUrl(proxy: ProxyNode, group: Group, host: string, prefix: string):
   return `${secure ? 'https' : 'http'}://${host === '' ? 'localhost' : localHost(host)}${suffix}${prefix}`;
 }
 
-function localChecks(group: Group): string[] {
-  const checks: string[] = [];
+export type LocalCheck =
+  { kind: 'http'; url: string; insecure: boolean } | { kind: 'tcp'; port: string };
+
+/** What the README tells you to run against the local stack; verify.sh runs the same list. */
+export function localChecks(group: Group): LocalCheck[] {
+  const checks: LocalCheck[] = [];
   for (const node of group.nodes) {
     if (node.kind === 'proxy') {
       // A tunnel connector listens on nothing: its token comes from your Cloudflare account.
@@ -48,7 +53,7 @@ function localChecks(group: Group): string[] {
         const secure = node.engine !== 'nginx' && route.host !== '';
         const prefix = route.pathPrefix.endsWith('/') ? route.pathPrefix : `${route.pathPrefix}/`;
         const url = localUrl(node, group, route.host, prefix);
-        checks.push(`curl ${secure ? '-k ' : ''}${url}`);
+        checks.push({ kind: 'http', url, insecure: secure });
       }
       continue;
     }
@@ -56,11 +61,19 @@ function localChecks(group: Group): string[] {
       if (publish.protocol !== 'tcp') continue;
       const port = String(localHostPort(publish.hostPort));
       checks.push(
-        node.kind === 'database' ? `nc -vz 127.0.0.1 ${port}` : `curl http://127.0.0.1:${port}/`,
+        node.kind === 'database'
+          ? { kind: 'tcp', port }
+          : { kind: 'http', url: `http://127.0.0.1:${port}/`, insecure: false },
       );
     }
   }
   return checks;
+}
+
+function checkCommand(check: LocalCheck): string {
+  return check.kind === 'tcp'
+    ? `nc -vz 127.0.0.1 ${check.port}`
+    : `curl ${check.insecure ? '-k ' : ''}${check.url}`;
 }
 
 function networksOf(group: Group): string[] {
@@ -83,6 +96,96 @@ function usesRuntimeFeatures(graph: InfraGraph): boolean {
     const keys = node.routes.map((route) => `${route.host}|${route.pathPrefix}`);
     return new Set(keys).size < keys.length;
   });
+}
+
+function dumpCommand(
+  engine: Exclude<DatabaseNode['engine'], 'postgres'>,
+  db: string,
+  database: string,
+): string {
+  switch (engine) {
+    case 'mysql':
+      return `docker compose exec -T ${db} sh -c 'mysqldump -u root -p"$MYSQL_ROOT_PASSWORD" ${database}' > dump.sql`;
+    case 'redis':
+      return `docker compose exec -T ${db} redis-cli --rdb - > dump.rdb`;
+    case 'mongo':
+      return `docker compose exec -T ${db} mongodump --archive --gzip > dump.gz`;
+  }
+}
+
+function backupLines(graph: InfraGraph, group: Group): string[] {
+  const databases = group.nodes.filter(
+    (node): node is DatabaseNode => node.kind === 'database' && node.backup !== null,
+  );
+  const out: string[] = [];
+  for (const db of databases) {
+    const backup = db.backup;
+    if (backup === null) continue;
+    out.push(`### ${db.name} (${group.dir})`, '');
+    const value = (key: string, fallback: string): string =>
+      resolveNodeVariables(graph, db.id).find((variable) => variable.key === key)?.value ??
+      fallback;
+    if (db.engine !== 'postgres') {
+      out.push(
+        `The model has a backup for ${db.name}, but a backup service is only generated for postgres. Dump ${db.engine} yourself, on a schedule, to somewhere off this server:`,
+        '',
+        '```sh',
+        dumpCommand(db.engine, db.name, value('MYSQL_DATABASE', '<database>')),
+        '```',
+        '',
+      );
+      continue;
+    }
+    const user = value('POSTGRES_USER', 'postgres');
+    const database = value('POSTGRES_DB', 'postgres');
+    const sidecar = backupServiceName(db);
+    const uploader = offsiteServiceName(db);
+    const bucket = `${offsiteBucket(group, db)}/${db.name}`;
+    const every = backup.schedule === 'hourly' ? 'every hour' : 'every day';
+    const days = String(backup.retentionDays);
+    if (backup.destination === 'object-storage') {
+      out.push(
+        `${sidecar} dumps ${db.name} ${every} into the named volume ${db.name}-backups, which keeps only ${backup.schedule === 'hourly' ? 'the last few hours' : 'the last two days'} as a staging area. ${uploader} copies the dumps to the bucket ${bucket} ${every} and deletes the copies older than ${days} days from it.`,
+        '',
+        'The uploader uses `rclone copy` and never `sync`: after `docker compose down -v` the local volume is empty, and `sync` would delete the off-site copies to match it. Create the bucket and fill in the S3 values in `.env` first. On a new server, start `' +
+          uploader +
+          '` before restoring.',
+        '',
+        'Restore the latest dump from the bucket:',
+        '',
+        '```sh',
+        `docker compose exec -T ${uploader} sh -c 'rclone cat offsite:${bucket}/last/$(rclone lsf --files-only offsite:${bucket}/last | sort | tail -n 1)' | gunzip -c | docker compose exec -T ${db.name} psql -U ${user} -d ${database}`,
+        '```',
+        '',
+      );
+      continue;
+    }
+    const where =
+      backup.destination === 'named-volume'
+        ? `the named volume ${db.name}-backups, which \`docker compose down -v\` deletes together with the database`
+        : `/var/backups/${group.environment.name}-${db.name} on the server, which survives \`down -v\` but not the loss of the server`;
+    const copies =
+      backup.schedule === 'hourly'
+        ? `keeps every dump for ${days} days`
+        : `keeps the newest dump of each of the last ${days} days`;
+    out.push(
+      `${sidecar} dumps ${db.name} ${every} and ${copies}; the image's weekly and monthly copies are switched off. The dumps are in ${where}.`,
+      '',
+      'Restore the latest dump:',
+      '',
+      '```sh',
+    );
+    const source =
+      backup.destination === 'named-volume'
+        ? `docker compose exec -T ${sidecar} zcat /backups/last/${database}-latest.sql.gz`
+        : `gunzip -c /var/backups/${group.environment.name}-${db.name}/last/${database}-latest.sql.gz`;
+    out.push(
+      `${source} | docker compose exec -T ${db.name} psql -U ${user} -d ${database}`,
+      '```',
+      '',
+    );
+  }
+  return out;
 }
 
 export function readmeFile(
@@ -110,11 +213,17 @@ export function readmeFile(
       'docker compose -f docker-compose.yml -f docker-compose.local.yml up',
       '```',
       '',
+      'Or let `verify.sh` do all of it: it validates the configs with the real tools, starts the stack, runs the checks below and tears everything down again (`bash verify.sh` if the file is not executable).',
+      '',
+      '```sh',
+      './verify.sh',
+      '```',
+      '',
     );
     const checks = localChecks(group);
     const networks = networksOf(group);
     out.push('In another terminal:', '', '```sh');
-    for (const check of checks) out.push(check);
+    for (const check of checks) out.push(checkCommand(check));
     out.push('docker compose ps');
     for (const network of networks) out.push(`docker network inspect ${network}`);
     out.push('```', '');
@@ -153,6 +262,17 @@ export function readmeFile(
       'Docker Compose runs the containers you list; it has no autoscaler and no rolling update. `docker compose up -d` recreates a changed service, which means downtime, and `deploy.replicas` only fixes the number of copies.',
       'Gradual rollouts, autoscaling and health-based routing belong to an orchestrator (Docker Swarm, Kubernetes, ECS) or to a helper such as `docker rollout`. The simulation in Infra Lab shows what those strategies would do; these files do not implement them.',
       '',
+    );
+  }
+
+  const backups = groups.flatMap((group) => backupLines(graph, group));
+  if (backups.length > 0) {
+    out.push(
+      '## Backups',
+      '',
+      'A backup you have never restored is a hope, not a backup: try the restore on a spare database regularly, and keep one copy off the server (3-2-1: three copies, two media, one off-site).',
+      '',
+      ...backups,
     );
   }
 

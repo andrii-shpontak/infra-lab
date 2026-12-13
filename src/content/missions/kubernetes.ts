@@ -82,6 +82,7 @@ export const kubernetes: Mission = {
       cni: 'calico',
       ingressController: null,
       metricsServer: false,
+      certManager: true,
     });
     const caddy = addCaddy(project, random, { x: 60, y: 160 });
     const api = addApp(

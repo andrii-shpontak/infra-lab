@@ -1,11 +1,11 @@
-import { MISSIONS } from '../../content/missions';
+import { findMission } from '../../content/missions/registry';
 import type { Mission, MissionProgress } from '../../engine/missions/types';
 import { useLab } from '../../store';
 import { progressFor } from './missionProgress';
 
 export function useMission(): Mission | null {
   const missionId = useLab((s) => s.missionId);
-  return MISSIONS.find((mission) => mission.id === missionId) ?? null;
+  return findMission(missionId);
 }
 
 export function useMissionProgress(): { mission: Mission; progress: MissionProgress } | null {

@@ -311,7 +311,7 @@ describe('createEmptyProject', () => {
       new Date('2026-01-02T03:04:05.000Z'),
     );
     expect(project).toMatchObject({
-      schemaVersion: 6,
+      schemaVersion: 7,
       name: 'Demo',
       createdAt: '2026-01-02T03:04:05.000Z',
       updatedAt: '2026-01-02T03:04:05.000Z',

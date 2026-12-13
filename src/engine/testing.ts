@@ -66,6 +66,7 @@ export function app(
     performance: { ...DEFAULT_APP_PERFORMANCE },
     autoscaling: null,
     release: { ...DEFAULT_RELEASE },
+    logging: null,
     variables,
     listen: [{ address: '0.0.0.0', port: 3000, protocol: 'http' }],
     placement: null,
@@ -339,6 +340,7 @@ export class K8sLab {
       cni?: KubernetesCluster['cni'];
       ingressController?: KubernetesCluster['ingressController'];
       metricsServer?: boolean;
+      certManager?: boolean;
     } = {},
   ) {
     this.cluster = createKubernetesCluster(options.distribution ?? 'k3s', this.graph, this.random);
@@ -347,6 +349,7 @@ export class K8sLab {
     settings.cni = options.cni ?? 'calico';
     settings.ingressController = options.ingressController ?? null;
     settings.metricsServer = options.metricsServer ?? false;
+    settings.certManager = options.certManager ?? true;
   }
 
   get settings(): KubernetesCluster {

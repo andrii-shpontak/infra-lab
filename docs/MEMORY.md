@@ -209,3 +209,60 @@
 - Docker обходить ufw: реальні варіанти — публікація на 127.0.0.1, ланцюг iptables `DOCKER-USER` (його обслуговує `ufw-docker`), cloud firewall.
 - WAF «challenge»: для curl — 403 зі сторінкою челенджу; браузер зазвичай проходить. Trace показує, що бачить скрипт.
 - `vitest run -u <файл>` оновлює snapshot усього набору; ставити `-u` після шляху та `-t`. Prettier на snapshot-файлах не запускати.
+
+## W1: аварії, «спершу діагноз», пакет, Changes (2026-12-11)
+
+- Аварія — це згенерована місія з id `incident:<seed base36>-<level>`; шукати місію треба лише через
+  `findMission` (`content/missions/registry.ts`), а не `MISSIONS.find`. Поломки знаходять обʼєкти за іменами,
+  тож однаковий код дає ту саму аварію незалежно від `Random`.
+- Шар поломки в каталозі — той, де trace справді показує перший провал (перевіряє тест), а не «логічний»:
+  наприклад, `dns-stale-ip` — `routing`, `db-url-wrong-host` — `dns`.
+- Назва аварії з кількома поломками береться із симптому, а не з першої поломки: назва поломки, якої ще не видно
+  за іншою (443 закритий → 502 від проксі не видно), підказує відповідь.
+- Діагноз — вибір ШАРУ зі списку правдоподібних шарів проєкту (`guessLayers`), без назв місць. Варіантами з
+  хопів не можна: trace обривається на провалі, і правильною завжди була б остання кнопка.
+- Поки провал не діагностовано: підсвітка шляху нейтральна, пакет не програється, деталі цілей і аудит сховані.
+- `connectionRequest` для маршруту проксі на інший сервер дає `http://<приватна IP>:<hostPort>` (`privateUpstream`),
+  як справжній проксі й генератор. Раніше аудит хибно казав «caddy can't reach api» у стеках на двох серверах (і в місії 12).
+- Оверлей пакета — у `ViewportPortal` з `z-[2000]`: React Flow піднімає виділену картку до z-index 1000.
+- Зміна адреси прослуховування не змінює жодного згенерованого файлу (це конфіг самого застосунку), тож Changes
+  для таких виправлень порожній — це правильно.
+- Перше вікно без проєкту (шаблони + місії) не закривається Escape: у playwright спершу «Blank project».
+
+## W2: логи, verify.sh, ACME, вартість, демо, імпорт, iptables (2026-12-11)
+
+- ACME: `tls: 'auto'` більше не дає сертифікат «задарма». `acmeProblem` (`reachability/acme.ts`) трасує челендж від
+  `internet` з `TraceRequest.purpose = 'acme'`: перший проксі одразу відповідає `reached` (челендж обробляє сам проксі,
+  не апстрім), сертифікат не перевіряється — інакше рекурсія. Caddy має HTTP-01 і TLS-ALPN-01 (тож працює з закритим 80),
+  nginx (certbot) і traefik — лише HTTP-01. Записи за Cloudflare (proxied) не перевіряються. Кеш — `WeakMap` за графом.
+  Ingress (cert-manager) поки не моделюється.
+- Логи (`terminal/logs.ts`) не мають власної мережевої логіки: помилки — із trace залежностей (стиль node → вид помилки),
+  сертифікати — з `acmeProblem`, час — від фіксованої дати + `hash`. Події симуляції передаються через `simEvents`.
+- `br-<id>` = `bridgeName(networkId)` у `terminal/format.ts`, спільний для `ip addr`, `docker network ls` і `iptables`.
+  iptables — класичний вигляд Docker 27 (без DOCKER-FORWARD з Docker 28).
+- verify.sh генерується в кожну теку `servers/<host>/<env>/`; README і verify.sh беруть перевірки з однієї `localChecks`.
+  Zip ставить йому mode 755. `scripts/check-configs.sh` ганяє справжні інструменти по снапшотах (69 перевірок);
+  CI — `.github/workflows/configs.yml` (real-tools + live-stack на proxy-caddy/proxy-nginx).
+- Ціни вартості — лише в `engine/cost/prices.ts`, приблизні, з датою перевірки; EUR → USD фіксованим курсом.
+- Демо: `ui/demo/script.ts` — чисті кроки поверх стору (тест проганяє їх без браузера), проєкт `Demo` з шаблону
+  multi-cloud видаляється на Exit, якщо не обрано Keep. `#demo` читається після готовності стору.
+- Імпорт Caddyfile/nginx.conf: парсинг завершується до будь-яких змін графа; `localhost:<port>` в апстрімі — пастка
+  з нотаткою (у контейнері це сам проксі). Згенерований catch-all nginx (`return 444`) і порожній `events {}` пропускаються мовчки.
+
+## W3: памʼять і диск, бекапи, cert-manager, мобільна версія, розбір після місії (2026-12-12)
+
+- Схема v7: `AppNode.logging`, `AppPerformance.peakMemoryMb`/`logMbPerDay`, `Host.diskGb`, `DatabaseNode.backup`,
+  `KubernetesCluster.certManager`. Міграція ставить `certManager: true` (як було), а новий кластер — `false`.
+- `engine/resources/` — єдине джерело для trace, аудиту, симуляції й усіх команд терміналу (`docker ps/stats/inspect/
+  system df/volume ls`, `free`, `dmesg`, `df`, `du`), тому числа між командами збігаються. Сервіс `restarting` лише коли
+  мертві всі репліки; частковий OOM видно в `docker ps`, `docker inspect` і аудиті «N of M replicas».
+- Диск — знімок через 90 днів (`UPTIME_DAYS`). `docker system df` навмисно не рахує json-логи, як справжній Docker.
+- `containerState` не кешується: тести й хелпери місій мутують граф на місці, а розрахунок O(nodes).
+- Бекап postgres: сайдкар `prodrigestivill/postgres-backup-local:<major>` (теги 10–19); off-site — `rclone/rclone:1`
+  з `copy`, ніколи `sync` (після `down -v` порожній том стер би віддалені копії). `eeshugerman/postgres-backup-s3`
+  відкинуто: немає тегів після 16. Для інших двигунів — команда дампу в README.
+- cert-manager: без нього Ingress віддає fake-сертифікат контролера; з ним `acmeProblem` перевіряє HTTP-01 через Ingress
+  (наближення публічним шляхом). ClusterIssuer генерується в `k8s/cluster/`, kubeconform для нього з `-ignore-missing-schemas`.
+- Мобільна версія — нижче `(width < 48rem)`, той самий запит у `useIsMobile` і CSS; десктоп не змінено.
+- Розбір після місії: журнал і стартовий граф у localStorage (запис не кидає помилок, ключі чистяться при видаленні
+  проєкту й на старті). `graphChanges` — загальний обхід графа за id, секрети маскуються.

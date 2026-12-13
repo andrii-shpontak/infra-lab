@@ -11,6 +11,7 @@ import type {
   ProxyNode,
 } from '../model/types';
 import { connectionRequest } from '../reachability/suggest';
+import { containerState, downReplicas } from '../resources/state';
 import { zoneFor } from '../graph/derived';
 import { parseTarget } from '../reachability/target';
 import { trace } from '../reachability/trace';
@@ -437,9 +438,25 @@ export function buildState(graph: InfraGraph, config: SimulationConfig): SimStat
       node.autoscaling === null
         ? node.replicas
         : Math.min(node.autoscaling.max, Math.max(node.autoscaling.min, node.replicas));
+    const resource = containerState(graph, node);
+    const lost =
+      resource.status === 'restarting' ? count : Math.min(count, downReplicas(graph, node));
+    if (lost > 0) {
+      emit(
+        state,
+        'health',
+        resource.status === 'restarting'
+          ? `${resource.title}.`
+          : `${String(lost)} of ${String(count)} ${node.name} instances were killed by the kernel's OOM killer and keep restarting.`,
+        serviceAt(node),
+      );
+    }
     for (let n = 0; n < count; n += 1) {
       const instance = spawn(state, service, { version: 'old', broken: false, inSet: true });
-      if (instance.status !== 'pending') instance.status = 'running';
+      if (instance.status === 'pending') continue;
+      // A container that cannot stay up behaves like one that chaos killed and nothing restarts.
+      instance.status = n < lost ? 'crashed' : 'running';
+      instance.restartAt = null;
     }
   }
 

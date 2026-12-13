@@ -5,11 +5,11 @@ import { MISSIONS } from './index';
 import { buildMission, doneGoals, progressOf } from './testing';
 
 describe('MISSIONS', () => {
-  it('are numbered 1 to 16 in order with unique slugs', () => {
+  it('are numbered 1 to 20 in order with unique slugs', () => {
     expect(MISSIONS.map((mission) => mission.number)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
-    expect(new Set(MISSIONS.map((mission) => mission.id)).size).toBe(16);
+    expect(new Set(MISSIONS.map((mission) => mission.id)).size).toBe(20);
   });
 
   it.each(MISSIONS.map((mission) => [mission.id, mission] as const))(
@@ -70,6 +70,7 @@ describe('MISSIONS', () => {
       'route-not-reachable',
       'cloudflare-flexible',
       'rds-public',
+      'acme-cannot-validate',
     ]) {
       expect(known).toContain(id);
     }

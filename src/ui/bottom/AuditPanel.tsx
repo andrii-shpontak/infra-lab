@@ -58,6 +58,9 @@ export function AuditPanel() {
   const graph = useLab((s) => s.project?.graph);
   const active = useActiveEnvironment();
   const [showAll, setShowAll] = useState(false);
+  const listLocked = useLab(
+    (s) => s.missionId !== null && s.diagnosis.enabled && !s.diagnosis.auditShown,
+  );
   const { visible: findings, hidden } = scopeFindings(all, active?.id ?? null, showAll);
   const multiple = (graph?.environments.length ?? 0) > 1;
   const counts = { error: 0, warning: 0, tip: 0 };
@@ -89,7 +92,22 @@ export function AuditPanel() {
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {findings.length === 0 ? (
+        {listLocked ? (
+          <div className="space-y-2 p-4">
+            <p className="text-sm text-white/60">
+              The findings are hidden while you diagnose by tracing.
+            </p>
+            <button
+              type="button"
+              className={buttonClass}
+              onClick={() => {
+                labStore.getState().showAudit();
+              }}
+            >
+              Show audit (−10)
+            </button>
+          </div>
+        ) : findings.length === 0 ? (
           <p className="p-4 text-sm text-white/50">No problems found.</p>
         ) : (
           <ul className="divide-y divide-white/5">

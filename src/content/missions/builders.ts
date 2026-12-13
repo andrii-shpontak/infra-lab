@@ -152,6 +152,16 @@ export function addCaddy(
   return node;
 }
 
+export function addNginx(
+  project: LabProject,
+  random: Random,
+  at: { x: number; y: number },
+): ProxyNode {
+  const node = addNode(project, random, { kind: 'proxy', engine: 'nginx' }, 'nginx', at);
+  if (node.kind !== 'proxy') throw new Error('Expected a proxy node');
+  return node;
+}
+
 export function deploy(
   project: LabProject,
   node: InfraNode,
@@ -333,7 +343,9 @@ export function addCloudflared(
 export function addCluster(
   project: LabProject,
   random: Random,
-  options: Partial<Pick<KubernetesCluster, 'cni' | 'ingressController' | 'metricsServer'>> = {},
+  options: Partial<
+    Pick<KubernetesCluster, 'cni' | 'ingressController' | 'metricsServer' | 'certManager'>
+  > = {},
 ): Host {
   const host = createKubernetesCluster('k3s', project.graph, random);
   if (host.kubernetes === null) throw new Error('Expected cluster settings');
@@ -359,4 +371,23 @@ export function addWorker(
   at: { x: number; y: number },
 ): AppNode {
   return addApp(project, random, name, at, { image: `ghcr.io/acme/${name}:1.0`, listen: [] });
+}
+
+export function addApiStack(
+  project: LabProject,
+  random: Random,
+  host: Host,
+  domain: string,
+): { caddy: ProxyNode; api: AppNode; postgres: DatabaseNode } {
+  allowPorts(host, 'cloudFirewall', [22, 80, 443], random);
+  const caddy = addCaddy(project, random, { x: 60, y: 200 });
+  const api = addApp(project, random, 'api', { x: 380, y: 200 }, { image: 'ghcr.io/acme/api:1.0' });
+  const postgres = addPostgres(project, random, { x: 700, y: 200 });
+  routeTo(project, random, caddy, api, domain);
+  wire(project, random, api, postgres);
+  deploy(project, caddy, host, [publishPort(80), publishPort(443)]);
+  deploy(project, api, host);
+  deploy(project, postgres, host);
+  addZone(project, random, 'hetzner-dns', [{ name: 'app', value: publicIp(host) }]);
+  return { caddy, api, postgres };
 }

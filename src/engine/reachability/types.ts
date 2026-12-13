@@ -30,6 +30,8 @@ export interface TraceRequest {
   source: TraceSource;
   /** What the user typed: `https://api.example.com/users`, `ssh root@203.0.113.2`, `postgres:5432`. */
   target: string;
+  /** `acme`: a Let's Encrypt validation probe, which the first proxy answers itself instead of routing it upstream. */
+  purpose?: 'acme';
 }
 
 export type HopLayer =

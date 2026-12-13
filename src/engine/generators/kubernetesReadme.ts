@@ -1,5 +1,5 @@
-import { K8S_DOCS } from '../net/docs';
-import type { Cluster } from '../graph/kubernetes';
+import { CERT_MANAGER_DOCS, K8S_DOCS } from '../net/docs';
+import { clusterOf, type Cluster } from '../graph/kubernetes';
 import type { Environment, InfraGraph } from '../model/types';
 
 interface OverlayInfo {
@@ -7,6 +7,9 @@ interface OverlayInfo {
   /** Services whose secret values the user has to fill in `<service>.env`. */
   secrets: string[];
 }
+
+/** Latest cert-manager release when this was written; the install line pins it so the manifest and the CRDs match. */
+const CERT_MANAGER_VERSION = 'v1.21.3';
 
 const TABLE: [string, string, string][] = [
   [
@@ -78,6 +81,7 @@ export function kubernetesReadme(
   root: string,
   overlays: OverlayInfo[],
   baseObjects: { kind: string; name: string }[],
+  clusterIssuer: boolean,
 ): string {
   const out: string[] = [];
   const hasKind = (kind: string): boolean => baseObjects.some((object) => object.kind === kind);
@@ -100,6 +104,8 @@ export function kubernetesReadme(
     'overlays/<environment>/kustomization.yaml  (namespace, replicas, images, patches, secretGenerator)',
     'overlays/<environment>/<service>.env       (the real secret values, never committed)',
   );
+  if (clusterIssuer)
+    out.push('cluster/cluster-issuer.yaml         (ClusterIssuer, applied once per cluster)');
   out.push('```', '');
 
   out.push('## Apply', '');
@@ -127,6 +133,12 @@ export function kubernetesReadme(
         : `- ${cluster.kubernetes.ingressController} is the ingress controller this cluster is meant to run; install it before applying.`,
     );
   }
+  if (clusterIssuer) {
+    prerequisites.push(
+      `- The Ingress asks cert-manager for a Let's Encrypt certificate. Install cert-manager and create the ClusterIssuer before applying an overlay: \`kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/${CERT_MANAGER_VERSION}/cert-manager.yaml\`, wait until it is up with \`kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=120s\` (the webhook must answer before the ClusterIssuer is accepted), then \`${prefix}kubectl apply -f cluster/\` ([installation](${CERT_MANAGER_DOCS.install}), [HTTP-01](${CERT_MANAGER_DOCS.http01})).`,
+      "- `cluster/cluster-issuer.yaml` uses `admin@<your domain>` as the ACME contact address: replace it with a real address of your own: Let's Encrypt rejects example.com addresses with an invalidContact error.",
+    );
+  }
   if (hasKind('HorizontalPodAutoscaler')) {
     prerequisites.push(
       cluster.kubernetes.metricsServer
@@ -141,6 +153,15 @@ export function kubernetesReadme(
         : `- ${cluster.kubernetes.cni} enforces the NetworkPolicies.`,
     );
   }
+  const backedUp = graph.nodes.filter(
+    (node) =>
+      node.kind === 'database' && node.backup !== null && clusterOf(graph, node)?.id === cluster.id,
+  );
+  if (backedUp.length > 0) {
+    prerequisites.push(
+      `- ${backedUp.map((node) => node.name).join(', ')} ${backedUp.length === 1 ? 'has' : 'have'} a backup in the model, but no backup is generated here: run \`pg_dump\` (or your engine's dump tool) from a CronJob into object storage, or use your platform's snapshots.`,
+    );
+  }
   if (prerequisites.length > 0) out.push('## Before you apply', '', ...prerequisites, '');
 
   const namespace = first;
@@ -153,6 +174,13 @@ export function kubernetesReadme(
     `kubectl port-forward svc/<service> 8080:<port> -n ${namespace}   # then: curl http://127.0.0.1:8080/`,
   );
   if (hasKind('Ingress')) out.push(`kubectl get ingress -n ${namespace}`);
+  if (clusterIssuer) {
+    out.push(
+      'kubectl get clusterissuer                              # READY True',
+      `kubectl get certificate -n ${namespace}                  # READY True once Let's Encrypt validated the name`,
+      `kubectl get challenges -n ${namespace}                   # pending means the HTTP-01 check fails`,
+    );
+  }
   if (hasKind('HorizontalPodAutoscaler')) out.push(`kubectl get hpa -n ${namespace}`);
   if (hasKind('NetworkPolicy')) out.push(`kubectl describe networkpolicy -n ${namespace}`);
   out.push('```', '');

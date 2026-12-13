@@ -3,6 +3,7 @@ import { AUDIT_RULES } from '../audit/rules';
 import { runAudit } from '../audit/run';
 import { deriveEdges } from '../graph/edges';
 import type { CloudflareSettings, Host, InfraGraph, InfraNode } from '../model/types';
+import { containerState } from '../resources/state';
 import { connectionRequest } from '../reachability/suggest';
 import { trace } from '../reachability/trace';
 import type { TraceRequest, TraceResult } from '../reachability/types';
@@ -297,3 +298,15 @@ export const servedThroughIngress = (
     'ingress',
     'The request does not go through an Ingress of a cluster.',
   );
+
+export function containerRunning(
+  graph: InfraGraph,
+  service: ServiceRef,
+  request: TraceRequest | null = null,
+): GoalResult {
+  const node = graph.nodes.find((candidate) => matches(graph, candidate, service));
+  if (node === undefined) return notDone(`${refLabel(service)} doesn't exist.`);
+  const state = containerState(graph, node);
+  if (state.status === 'running') return done(request);
+  return notDone(state.title, request);
+}

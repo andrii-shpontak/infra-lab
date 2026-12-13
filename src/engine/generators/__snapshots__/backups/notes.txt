@@ -1,0 +1,1 @@
+Docker reserves the network name "default", so compose creates it as production_default and it is not shared with other compose projects.

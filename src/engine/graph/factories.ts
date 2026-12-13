@@ -24,6 +24,7 @@ import type {
 } from '../model/types';
 import {
   DEFAULT_APP_PERFORMANCE,
+  DEFAULT_DISK_GB,
   DEFAULT_DATABASE_PERFORMANCE,
   DEFAULT_ORIGIN_TLS,
   defaultCloudflareSettings,
@@ -138,6 +139,7 @@ export function createNode(
         performance: { ...DEFAULT_APP_PERFORMANCE },
         autoscaling: null,
         release: { ...DEFAULT_RELEASE },
+        logging: null,
         variables: [plain('NODE_ENV', 'production')],
         listen: [{ address: '0.0.0.0', port: 3000, protocol: 'http' }],
         placement: null,
@@ -155,6 +157,7 @@ export function createNode(
         version: defaults.version,
         volume: { sizeGb: defaults.volumeGb },
         performance: { ...DEFAULT_DATABASE_PERFORMANCE[spec.engine] },
+        backup: null,
         variables: defaults.variables(random),
         listen: [{ address: '0.0.0.0', port: defaults.port, protocol: 'tcp' }],
         placement: null,
@@ -189,7 +192,7 @@ export function createNode(
 export function createEmptyProject(name: string, random: Random, now: Date): LabProject {
   const timestamp = now.toISOString();
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     id: random.id(),
     name,
     createdAt: timestamp,
@@ -245,6 +248,7 @@ export function createHost(provider: HostProvider, graph: InfraGraph, random: Ra
     provider,
     region: info.regions[0]?.code ?? provider,
     size: { cpu: 2, memoryMb: 4096 },
+    diskGb: DEFAULT_DISK_GB,
     publicIp: provider === 'home' ? null : nextPublicIp(graph),
     interfaces: [],
     cloudFirewall:
@@ -427,6 +431,7 @@ export function createManagedDatabase(graph: InfraGraph, random: Random): Host {
     provider: 'aws',
     region,
     size: { cpu: 2, memoryMb: 4096 },
+    diskGb: DEFAULT_DISK_GB,
     publicIp: null,
     interfaces,
     cloudFirewall: {
@@ -487,6 +492,7 @@ export function createLoadBalancer(graph: InfraGraph, random: Random): Host {
     provider: 'aws',
     region,
     size: { cpu: 2, memoryMb: 4096 },
+    diskGb: DEFAULT_DISK_GB,
     publicIp: null,
     interfaces,
     cloudFirewall: { enabled: true, inbound: [anyone(80, 'HTTP'), anyone(443, 'HTTPS')] },
@@ -531,6 +537,7 @@ export function createKubernetesCluster(
     provider,
     region: info.regions[0]?.code ?? provider,
     size: { cpu: 2, memoryMb: 4096 },
+    diskGb: DEFAULT_DISK_GB,
     publicIp: nextPublicIp(graph),
     interfaces: [],
     cloudFirewall: { enabled: false, inbound: [] },

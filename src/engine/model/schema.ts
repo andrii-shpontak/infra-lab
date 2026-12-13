@@ -81,12 +81,17 @@ const appNodeSchema = z.object({
     cpuMsPerRequest: z.number().positive(),
     dbQueriesPerRequest: z.number().positive(),
     dbPoolSize: z.number().int().min(1),
+    peakMemoryMb: z.number().positive(),
+    logMbPerDay: z.number().min(0),
   }),
   autoscaling: autoscalingSchema.nullable(),
   release: z.object({
     strategy: z.enum(['recreate', 'rolling', 'blue-green', 'canary']),
     migration: z.enum(['none', 'breaking', 'expand-contract']),
   }),
+  logging: z
+    .object({ maxSizeMb: z.number().positive(), maxFiles: z.number().int().min(1) })
+    .nullable(),
 });
 
 const databaseNodeSchema = z.object({
@@ -99,6 +104,13 @@ const databaseNodeSchema = z.object({
     queryMs: z.number().positive(),
     maxConnections: z.number().int().min(1),
   }),
+  backup: z
+    .object({
+      schedule: z.enum(['hourly', 'daily']),
+      destination: z.enum(['named-volume', 'host-directory', 'object-storage']),
+      retentionDays: z.number().int().min(1),
+    })
+    .nullable(),
 });
 
 const proxyRouteSchema = z.object({
@@ -166,6 +178,7 @@ const hostSchema = z.object({
   provider: hostProviderSchema,
   region: z.string(),
   size: resourcesSchema,
+  diskGb: z.number().positive(),
   publicIp: z
     .string()
     .refine((value) => parseIpv4(value) !== null, { error: 'must be an IPv4 address' })
@@ -194,6 +207,7 @@ const hostSchema = z.object({
       ),
       ingressController: z.enum(['ingress-nginx', 'traefik']).nullable(),
       metricsServer: z.boolean(),
+      certManager: z.boolean(),
     })
     .nullable(),
 });
@@ -279,7 +293,7 @@ const environmentSchema = z.object({
 });
 
 export const labProjectSchema = z.object({
-  schemaVersion: z.literal(6),
+  schemaVersion: z.literal(7),
   id: z.string().min(1),
   name: z.string(),
   createdAt: z.string(),

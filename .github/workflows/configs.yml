@@ -1,0 +1,30 @@
+name: Generated configs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/check-configs.sh
+
+  live-stack:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [proxy-caddy, proxy-nginx]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run verify.sh
+        working-directory: src/engine/generators/__snapshots__/${{ matrix.project }}/servers/hetzner/production
+        run: bash verify.sh

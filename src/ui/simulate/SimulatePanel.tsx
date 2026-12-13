@@ -218,7 +218,16 @@ export function SimulatePanel() {
               className="rounded-md bg-violet-600 p-1.5 text-white hover:bg-violet-500 disabled:opacity-40"
               onClick={() => {
                 if (running) simStore.getState().pause();
-                else simStore.getState().play(context);
+                else {
+                  if (sim === null) {
+                    labStore.getState().recordJournal({
+                      kind: 'simulation',
+                      text: `Simulation started at ${String(form.rps)} rps, ${form.pattern}`,
+                      ok: true,
+                    });
+                  }
+                  simStore.getState().play(context);
+                }
               }}
             >
               {running ? <Pause className="size-4" /> : <Play className="size-4" />}
@@ -394,12 +403,12 @@ export function SimulatePanel() {
           start a simulation by themselves.
         </p>
       ) : (
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 max-md:flex-col">
           <div className="min-w-0 flex-1 space-y-2 overflow-y-auto p-3">
             <p className="font-mono text-xs text-white/70" aria-label="Request path">
               {sim.path.join(' → ')}
             </p>
-            <div className="grid grid-cols-2 gap-3 min-[2200px]:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1 min-[2200px]:grid-cols-4">
               <Chart title="Requests" unit="req/s" data={requestsData(shown)} events={events} />
               <Chart title="Latency" unit="ms" data={latencyData(shown)} events={events} />
               <Chart title="CPU" unit="%" data={cpuData(shown, nameOf)} events={events} />
@@ -411,7 +420,7 @@ export function SimulatePanel() {
               />
             </div>
           </div>
-          <ul className="w-80 shrink-0 divide-y divide-white/5 overflow-y-auto border-l border-white/10">
+          <ul className="w-80 shrink-0 divide-y divide-white/5 overflow-y-auto border-l border-white/10 max-md:max-h-40 max-md:w-full max-md:border-l-0 max-md:border-t">
             {[...events].reverse().map((event, index) => (
               <li key={`${String(event.t)}:${String(index)}`}>
                 <button

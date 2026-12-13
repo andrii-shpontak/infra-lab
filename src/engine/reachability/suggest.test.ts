@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultCloudflareSettings } from '../model/defaults';
 import { createCounterRandom } from '../counterRandom';
 import { deriveEdges } from '../graph/edges';
+import { buildBaseline } from '../../content/incidents/baselines';
 import { PROJECT_TEMPLATES } from '../../content/templates';
 import { app, database, deploy, first, graphWithHosts, proxy, pub, variable } from '../testing';
 import { connectionRequest, suggestTargets } from './suggest';
@@ -94,6 +95,17 @@ describe('connectionRequest', () => {
       source: { kind: 'service', nodeId: 'gw' },
       target: 'http://api:4000',
     });
+  });
+
+  it('dials the private address when the proxy and the upstream are on different servers', () => {
+    const { graph } = buildBaseline('two-servers', 'test', createCounterRandom(), new Date(0));
+    const caddy = graph.nodes.find((n) => n.name === 'caddy');
+    const api = graph.nodes.find((n) => n.name === 'api');
+    const edge = deriveEdges(graph).find(
+      (e) => e.kind === 'route' && e.sourceId === caddy?.id && e.targetId === api?.id,
+    );
+    if (!edge) throw new Error('edge expected');
+    expect(connectionRequest(graph, edge)?.target).toMatch(/^http:\/\/10\.\d+\.\d+\.\d+:8080$/);
   });
 
   it('returns null when the target has no port to try', () => {

@@ -123,11 +123,50 @@ describe('diffEnvironments', () => {
     });
   });
 
+  describe('resource fields', () => {
+    it('shows peak memory and log volume as part of performance', () => {
+      const { graph, stagingId } = twoEnvironments('same-servers');
+      const api = stagedApp(graph, stagingId, 'api');
+      api.performance = { ...api.performance, peakMemoryMb: 600, logMbPerDay: 400 };
+      const change = diffEnvironments(graph, stagingId, PRODUCTION_ID).changes.find(
+        (c) => c.id === 'api:performance',
+      );
+      expect(change?.sourceValue).toContain('peak 600 MB · 400 MB logs/day');
+      expect(change?.targetValue).toContain('peak 256 MB · 20 MB logs/day');
+    });
+
+    it('diffs log rotation and backups', () => {
+      const { graph, stagingId } = twoEnvironments('same-servers');
+      stagedApp(graph, stagingId, 'api').logging = { maxSizeMb: 10, maxFiles: 3 };
+      const db = staged(graph, stagingId, 'postgres');
+      if (db.kind !== 'database') throw new Error('database expected');
+      db.backup = { schedule: 'hourly', destination: 'object-storage', retentionDays: 7 };
+      const changes = diffEnvironments(graph, stagingId, PRODUCTION_ID).changes;
+      expect(changes.find((c) => c.id === 'api:logging')).toMatchObject({
+        label: 'Log rotation',
+        sourceValue: '3 × 10 MB',
+        targetValue: 'unbounded',
+        promotable: true,
+      });
+      expect(changes.find((c) => c.id === 'postgres:backup')).toMatchObject({
+        label: 'Backups',
+        sourceValue: 'hourly to object-storage, 7 days',
+        targetValue: 'none',
+        promotable: true,
+      });
+    });
+  });
+
   describe('runtime fields', () => {
     it('diffs performance, autoscaling, release and load balancing with display text', () => {
       const { graph, stagingId } = twoEnvironments('same-servers');
       const api = stagedApp(graph, stagingId, 'api');
-      api.performance = { cpuMsPerRequest: 30, dbQueriesPerRequest: 1, dbPoolSize: 5 };
+      api.performance = {
+        ...api.performance,
+        cpuMsPerRequest: 30,
+        dbQueriesPerRequest: 1,
+        dbPoolSize: 5,
+      };
       api.autoscaling = { min: 2, max: 6, targetCpuPercent: 70 };
       api.release = { strategy: 'rolling', migration: 'expand-contract' };
       const edge = staged(graph, stagingId, 'caddy');
@@ -139,8 +178,8 @@ describe('diffEnvironments', () => {
       const changes = diffEnvironments(graph, stagingId, PRODUCTION_ID).changes;
       const pick = (id: string) => changes.find((c) => c.id === id);
       expect(pick('api:performance')).toMatchObject({
-        sourceValue: '30 ms CPU · 1 query · pool 5',
-        targetValue: '20 ms CPU · 2 queries · pool 10',
+        sourceValue: '30 ms CPU · 1 query · pool 5 · peak 256 MB · 20 MB logs/day',
+        targetValue: '20 ms CPU · 2 queries · pool 10 · peak 256 MB · 20 MB logs/day',
         promotable: true,
         recommended: false,
         note: 'Usually sized per environment.',

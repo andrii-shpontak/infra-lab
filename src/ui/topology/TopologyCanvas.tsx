@@ -17,7 +17,7 @@ import { usePathHighlight } from '../analysis';
 import { useMissionFit } from '../missions/useMissionFit';
 import { edgeRps, edgeWidth } from '../simulate/liveStats';
 import { useSim } from '../simulate/simStore';
-import { STATUS_COLOR, linkKey } from '../tracePath';
+import { PATH_COLOR, linkKey } from '../tracePath';
 import {
   layoutTopology,
   type TopologyFlowNode,
@@ -35,6 +35,7 @@ import {
   UndeployedNode,
   ZoneNode,
 } from './nodes';
+import { PacketOverlay } from './PacketOverlay';
 import { PolicyEdge } from './PolicyEdge';
 
 const NODE_TYPES = {
@@ -172,7 +173,7 @@ export function TopologyCanvas() {
           ...(rps !== null && !onPath && { style: { ...edge.style, strokeWidth: edgeWidth(rps) } }),
           ...(onPath && {
             animated: true,
-            style: { ...edge.style, stroke: STATUS_COLOR[onPath], strokeWidth: 3 },
+            style: { ...edge.style, stroke: PATH_COLOR[onPath], strokeWidth: 3 },
           }),
         };
       }),
@@ -253,7 +254,8 @@ export function TopologyCanvas() {
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
         <Controls showInteractive={false} />
-        <MiniMap pannable zoomable />
+        <MiniMap pannable zoomable className="max-md:!hidden" />
+        <PacketOverlay />
         <Panel position="top-right" className="flex flex-col items-end gap-1.5">
           <label className="flex cursor-pointer items-center gap-2 rounded-md border border-white/10 bg-[#11111a]/90 px-2.5 py-1.5 text-xs text-white/70">
             <input
@@ -282,7 +284,8 @@ export function TopologyCanvas() {
       {isEmpty && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <p className="rounded-xl border border-white/10 bg-[#11111a]/90 px-6 py-4 text-sm text-white/60">
-            Add a server from the left panel or start from a template
+            Add a server from the <span className="max-md:hidden">left panel</span>
+            <span className="md:hidden">+ button</span> or start from a template
           </p>
         </div>
       )}

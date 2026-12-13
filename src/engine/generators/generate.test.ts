@@ -8,6 +8,7 @@ import { dotenvValue } from './dotenv';
 import { generateProject } from './generate';
 import {
   awsProject,
+  backupProject,
   awsTerraformProject,
   digitalOceanTerraformProject,
   eksTerraformProject,
@@ -49,6 +50,7 @@ const projects: { name: string; build: () => LabProject }[] = [
   { name: 'firewalls', build: firewallProject },
   { name: 'cross-server', build: () => crossServerProject().project },
   { name: 'tunnel', build: tunnelProject },
+  { name: 'backups', build: backupProject },
   { name: 'origin-tls-caddy-internal', build: () => originTlsProject('caddy', 'internal') },
   { name: 'origin-tls-caddy-origin-ca', build: () => originTlsProject('caddy', 'origin-ca') },
   { name: 'origin-tls-nginx-origin-ca', build: () => originTlsProject('nginx', 'origin-ca') },
@@ -90,6 +92,147 @@ describe('generateProject snapshots', () => {
       expect(generateProject(build())).toEqual(generateProject(build()));
     });
   }
+});
+
+describe('database backups', () => {
+  const backups = generateProject(backupProject());
+  const dir = 'servers/hetzner/production';
+  const compose = fileAt(backups, `${dir}/docker-compose.yml`);
+
+  it('adds a sidecar per postgres with the env names each image documents', () => {
+    expect(compose.content).toContain('image: prodrigestivill/postgres-backup-local:17');
+    expect(compose.content).toContain('image: prodrigestivill/postgres-backup-local:16');
+    expect(compose.content).not.toContain('eeshugerman');
+    const archive = compose.content.slice(compose.content.indexOf('archive-backup:'));
+    expect(archive).toContain('POSTGRES_DB: app');
+    expect(archive).toContain('- archive-backups:/backups\n');
+    expect(compose.content).toContain('- /var/backups/production-ledger:/backups');
+    expect(compose.content).toContain('- orders-backups:/backups');
+  });
+
+  it('uploads off-site with rclone configured by env, copying and never syncing', () => {
+    const offsite = compose.content.slice(compose.content.indexOf('archive-offsite:'));
+    expect(offsite).toContain('image: rclone/rclone:1');
+    for (const name of [
+      'TYPE',
+      'PROVIDER',
+      'ACCESS_KEY_ID',
+      'SECRET_ACCESS_KEY',
+      'ENDPOINT',
+      'REGION',
+    ]) {
+      expect(offsite).toContain(`RCLONE_CONFIG_OFFSITE_${name}:`);
+    }
+    expect(offsite).toContain('- archive-backups:/backups:ro');
+    expect(offsite).toContain(
+      'rclone copy --skip-links /backups offsite:production-archive-backups/archive',
+    );
+    expect(offsite).toContain(
+      'rclone delete --min-age 30d offsite:production-archive-backups/archive',
+    );
+    expect(offsite).toContain('sleep 86400');
+    expect(offsite).not.toContain('rclone sync');
+    const readme = fileAt(backups, 'README.md').content;
+    expect(readme).toContain('never `sync`');
+  });
+
+  it('sets the retention the model describes, down to the weekly and monthly copies', () => {
+    const ledger = compose.content.slice(compose.content.indexOf('ledger-backup:'));
+    expect(ledger).toContain('BACKUP_KEEP_DAYS: "2"');
+    expect(ledger).toContain('BACKUP_KEEP_MINS: "2880"');
+    expect(ledger).toContain('BACKUP_KEEP_WEEKS: "0"');
+    expect(ledger).toContain('BACKUP_KEEP_MONTHS: "0"');
+    const orders = compose.content.slice(
+      compose.content.indexOf('orders-backup:'),
+      compose.content.indexOf('ledger:'),
+    );
+    expect(orders).not.toContain('BACKUP_KEEP_MINS');
+  });
+
+  it('only generates sidecar images that are published', () => {
+    const published = new Set([
+      ...Array.from(
+        { length: 10 },
+        (_, index) => `prodrigestivill/postgres-backup-local:${String(10 + index)}`,
+      ),
+      'rclone/rclone:1',
+    ]);
+    for (let major = 10; major <= 19; major += 1) {
+      for (const destination of ['named-volume', 'host-directory', 'object-storage'] as const) {
+        const project = backupProject();
+        for (const node of project.graph.nodes) {
+          if (node.kind !== 'database' || node.engine !== 'postgres') continue;
+          node.version = `${String(major)}.1`;
+          node.backup = { schedule: 'hourly', destination, retentionDays: 3 };
+        }
+        const generated = fileAt(generateProject(project), `${dir}/docker-compose.yml`).content;
+        const images = [...generated.matchAll(/image: ((?:prodrigestivill|rclone)\/\S+)/g)].map(
+          (match) => match[1] ?? '',
+        );
+        expect(images.length).toBeGreaterThan(0);
+        for (const image of images) expect(published).toContain(image);
+      }
+    }
+  });
+
+  it('keeps the sidecar secrets in .env, empty for the S3 keys', () => {
+    const env = fileAt(backups, `${dir}/.env`).content;
+    expect(env).toContain('ARCHIVE_S3_ACCESS_KEY_ID=\n');
+    expect(env).toContain('ARCHIVE_S3_SECRET_ACCESS_KEY=\n');
+  });
+
+  it('writes no sidecar for redis and says so in the README', () => {
+    expect(compose.content).not.toContain('cache-backup');
+    const readme = fileAt(backups, 'README.md').content;
+    expect(readme).toContain('only generated for postgres');
+    expect(readme).toContain('docker compose exec -T orders psql -U app -d app');
+    expect(readme).toContain(
+      "docker compose exec -T archive-offsite sh -c 'rclone cat offsite:production-archive-backups/archive/last/",
+    );
+    expect(readme).toContain('| gunzip -c | docker compose exec -T archive psql -U app -d app');
+    expect(readme).toContain('docker compose exec -T cache redis-cli --rdb - > dump.rdb');
+  });
+
+  it('points each service span at its own block, the sidecar after its database', () => {
+    const orders = compose.spans.filter((span) => span.at.id === 'orders');
+    expect(orders).toHaveLength(2);
+    expect(compose.spans.filter((span) => span.at.id === 'archive')).toHaveLength(3);
+    const lines = compose.content.split('\n');
+    expect(lines[(orders[0]?.from ?? 0) - 1]).toBe('  orders:');
+    expect(lines[(orders[1]?.from ?? 0) - 1]).toBe('  orders-backup:');
+  });
+
+  it('writes nothing for a project without backups', () => {
+    expect(composeOfProxy()).not.toContain('-backup');
+  });
+
+  function composeOfProxy(): string {
+    return fileAt(generateProject(proxyProject('caddy')), `${dir}/docker-compose.yml`).content;
+  }
+});
+
+describe('logging', () => {
+  const composeOf = (project: LabProject): string =>
+    fileAt(generateProject(project), 'servers/hetzner/production/docker-compose.yml').content;
+
+  it('writes json-file rotation for an app that has it and nothing for the others', () => {
+    const project = proxyProject('caddy');
+    expect(composeOf(project)).not.toContain('logging:');
+    const api = project.graph.nodes.find((node) => node.name === 'api');
+    if (api?.kind !== 'app') throw new Error('api expected');
+    api.logging = { maxSizeMb: 10, maxFiles: 3 };
+    const compose = composeOf(project);
+    expect(compose).toContain(
+      [
+        '    logging:',
+        '      driver: json-file',
+        '      options:',
+        '        max-size: "10m"',
+        '        max-file: "3"',
+      ].join('\n'),
+    );
+    expect(compose.match(/logging:/g)).toHaveLength(1);
+  });
 });
 
 describe('structure', () => {
@@ -372,6 +515,56 @@ describe('kubernetes manifests', () => {
     const messages = output.notes.map((note) => note.message);
     expect(messages.filter((message) => message.includes('cert-manager'))).toHaveLength(1);
     expect(text(output, 'k8s/README.md')).toContain('kubectl apply -k overlays/production');
+  });
+
+  it('writes the letsencrypt ClusterIssuer and the cert-manager install steps', () => {
+    const issuer = fileAt(output, 'k8s/cluster/cluster-issuer.yaml');
+    expect(issuer.content).toContain('kind: ClusterIssuer');
+    expect(issuer.content).toContain('name: letsencrypt');
+    expect(issuer.content).toContain('server: https://acme-v02.api.letsencrypt.org/directory');
+    expect(issuer.content).toContain('ingressClassName: nginx');
+    expect(issuer.content).toMatch(/email: admin@\S+/);
+    expect(issuer.spans).toEqual([
+      {
+        at: { type: 'service', id: 'edge' },
+        from: 1,
+        to: issuer.content.trimEnd().split('\n').length,
+      },
+    ]);
+    const readme = text(output, 'k8s/README.md');
+    expect(readme).toMatch(
+      /kubectl apply -f https:\/\/github\.com\/cert-manager\/cert-manager\/releases\/download\/v\d+\.\d+\.\d+\/cert-manager\.yaml/,
+    );
+    expect(readme).toContain('kubectl apply -f cluster/');
+    expect(readme).toContain('admin@<your domain>');
+  });
+
+  it('uses the Traefik class, and writes no issuer without cert-manager', () => {
+    const traefik = kubernetesProject();
+    const cluster = traefik.graph.hosts.find((host) => host.kubernetes !== null);
+    if (cluster?.kubernetes == null) throw new Error('cluster expected');
+    cluster.kubernetes.ingressController = 'traefik';
+    expect(text(generateProject(traefik), 'k8s/cluster/cluster-issuer.yaml')).toContain(
+      'ingressClassName: traefik',
+    );
+    cluster.kubernetes.certManager = false;
+    const bare = generateProject(traefik);
+    expect(bare.files.some((file) => file.path.startsWith('k8s/cluster/'))).toBe(false);
+    expect(text(bare, 'k8s/README.md')).not.toContain('cert-manager/releases');
+    expect(bare.notes.map((note) => note.message)).toContainEqual(
+      expect.stringContaining('has no cert-manager') as string,
+    );
+  });
+
+  it('says in the README that a modelled backup is not generated for a cluster', () => {
+    expect(text(output, 'k8s/README.md')).not.toContain('CronJob');
+    const project = kubernetesProject();
+    const db = project.graph.nodes.find((node) => node.id === 'postgres');
+    if (db?.kind !== 'database') throw new Error('postgres expected');
+    db.backup = { schedule: 'daily', destination: 'object-storage', retentionDays: 7 };
+    const readme = text(generateProject(project), 'k8s/README.md');
+    expect(readme).toContain('postgres has a backup in the model, but no backup is generated');
+    expect(readme).toContain('CronJob');
   });
 });
 

@@ -3,7 +3,7 @@ import type { GeneratedFile } from '../../engine';
 
 const UNIX = 3;
 const EXECUTABLE = (0o100755 << 16) >>> 0;
-const EXECUTABLE_FILES = ['ufw.sh', 'cloud-firewall.sh'];
+const EXECUTABLE_FILES = ['ufw.sh', 'cloud-firewall.sh', 'verify.sh'];
 
 /** Also the folder you `cd` into after unzipping, so it stays shell-friendly: `Mission 6` → `mission-6`. */
 export function archiveName(projectName: string): string {
@@ -14,7 +14,7 @@ export function archiveName(projectName: string): string {
   return slug === '' ? 'infra-lab' : slug;
 }
 
-/** Every file inside `<project-name>/`, with the firewall scripts marked executable. */
+/** Every file inside `<project-name>/`, with the shell scripts marked executable. */
 export function zipEntries(projectName: string, files: readonly GeneratedFile[]): Zippable {
   const root = archiveName(projectName);
   const entries: Zippable = {};

@@ -1,4 +1,5 @@
 import type { EnvironmentId, HostId, LabProject } from '../model/types';
+import type { TimelineEvent } from '../simulation/types';
 import type { TraceRequest, TraceResult, TraceSource } from '../reachability/types';
 
 export type TerminalVantage = { kind: 'laptop' } | { kind: 'host'; hostId: HostId };
@@ -9,6 +10,8 @@ export interface TerminalContext {
   laptopIp: string;
   /** The environment the user is looking at: `kubectl -n` defaults and `docker compose ps` follow it. */
   environmentId: EnvironmentId | null;
+  /** Events of the running simulation; `docker logs` appends the ones about its service. */
+  simEvents?: readonly TimelineEvent[] | null;
 }
 
 export interface TerminalResult {

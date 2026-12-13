@@ -25,7 +25,7 @@ const stamp = '2026-01-01T00:00:00.000Z';
 
 function wrap(graph: LabProject['graph'], name: string): LabProject {
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     id: `project-${name}`,
     name,
     createdAt: stamp,
@@ -101,6 +101,26 @@ export function proxyProject(engine: ProxyEngine): LabProject {
     ],
   });
   return wrap(graph, `proxy-${engine}`);
+}
+
+/** One postgres per backup destination, plus a redis whose engine gets no backup service. */
+export function backupProject(): LabProject {
+  const { graph, hosts } = graphWithHosts('hetzner');
+  const host = first(hosts);
+  const orders = database('orders');
+  orders.volume = { sizeGb: 5 };
+  orders.backup = { schedule: 'daily', destination: 'named-volume', retentionDays: 7 };
+  const ledger = database('ledger');
+  ledger.volume = { sizeGb: 2 };
+  ledger.version = '16.4';
+  ledger.backup = { schedule: 'hourly', destination: 'host-directory', retentionDays: 2 };
+  const archive = database('archive');
+  archive.volume = { sizeGb: 2 };
+  archive.backup = { schedule: 'daily', destination: 'object-storage', retentionDays: 30 };
+  const cache = database('cache', 'redis');
+  cache.backup = { schedule: 'daily', destination: 'host-directory', retentionDays: 3 };
+  for (const node of [orders, ledger, archive, cache]) deploy(graph, node, host);
+  return wrap(graph, 'backups');
 }
 
 /** A two-member pool plus a replicated service behind a proxy of the given engine. */

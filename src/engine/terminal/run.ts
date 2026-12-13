@@ -1,7 +1,9 @@
 import { curl } from './curl';
 import { dig, nslookup } from './dns';
 import { cat, docker, ipAddr, ss, ufw } from './host';
+import { iptables } from './iptables';
 import { kubectl } from './kubectl';
+import { df, dmesg, du, free } from './resourceCommands';
 import { nc, ping } from './net';
 import { parseLine } from './parse';
 import { currentHost, failure, output, type TerminalContext, type TerminalResult } from './types';
@@ -13,9 +15,15 @@ export const HELP = [
   '  ping [-c N] <host|ip>              ICMP: the model has no ICMP rules, so a ping is answered whenever the address exists',
   '  nc -zv <host> <port>               TCP check, traced like any connection',
   '  ss -tlnp                           what the server listens on (sshd, published Docker ports)',
-  '  docker ps | docker network ls | docker compose ps',
-  '  kubectl get pods,svc,ingress -n <environment> | kubectl describe networkpolicy   (clusters)',
+  '  docker ps [-a] | docker logs [--tail N] <name> | docker network ls | docker volume ls | docker compose ps',
+  '  docker stats --no-stream           memory and CPU per container; a restarting one shows 0B / 0B',
+  "  docker inspect [--format '{{.State.OOMKilled}}'] <name>   state, memory limit, log config and mounts as JSON",
+  '  docker system df                   images, containers and volumes (not the json-file logs: use du for those)',
+  '  free -m | dmesg [-T] | df -h       server memory, kernel OOM kills and disk',
+  '  du -sh <path>...                   sizes under /var/lib/docker/* and /var/backups/*, e.g. du -sh /var/lib/docker/containers/*',
+  '  kubectl get pods,svc,ingress -n <environment> | kubectl describe networkpolicy|pod | kubectl logs <pod|deploy/name> -n <environment>   (clusters)',
   '  ufw status verbose                 host firewall',
+  '  iptables -S [CHAIN] | iptables -t nat -S   the rules Docker and ufw really install (sudo is accepted)',
   '  cat docker-compose.yml | cat /etc/caddy/Caddyfile   generated configs of this server',
   '  ip addr                            interfaces',
   '  help, clear',
@@ -44,6 +52,27 @@ function dispatch(ctx: TerminalContext, name: string, args: string[]): TerminalR
       return docker(ctx, ['compose', ...args]);
     case 'kubectl':
       return kubectl(ctx, args);
+    case 'sudo':
+      return args[0] === undefined
+        ? failure(
+            'usage: sudo <command>',
+            'sudo only passes the command on here; there are no permissions to raise.',
+          )
+        : (dispatch(ctx, args[0], args.slice(1)) ??
+            failure(
+              `sudo: ${args[0]}: command not found`,
+              'This is a simulated shell with a fixed set of commands. Type help to see them.',
+            ));
+    case 'iptables':
+      return iptables(ctx, args);
+    case 'free':
+      return free(ctx, args);
+    case 'dmesg':
+      return dmesg(ctx, args);
+    case 'df':
+      return df(ctx);
+    case 'du':
+      return du(ctx, args);
     case 'ufw':
       return ufw(ctx, args);
     case 'cat':

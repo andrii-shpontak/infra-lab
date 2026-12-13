@@ -15,6 +15,7 @@ import {
   createManagedDatabase,
   createNode,
   importCompose as importComposeIntoGraph,
+  importProxyConfig as importProxyConfigIntoGraph,
   createPrivateNetwork,
   deriveEdges,
   detachHost as detachHostFromNetwork,
@@ -54,14 +55,24 @@ import {
   type NodeId,
   type OperationResult,
   type Position,
+  type ProxyImportEngine,
   type Random,
 } from '../engine';
-import { MISSIONS } from '../content/missions';
+import { findMission } from '../content/missions/registry';
+import { appendJournal, type JournalEntry } from '../engine/missions/debrief';
+import {
+  applyGuess,
+  initialDiagnosis,
+  scoreOf,
+  withBestScore,
+  type DiagnosisState,
+  type GuessKind,
+} from '../ui/missions/diagnosis';
 import { PROJECT_TEMPLATES, type ProjectTemplate } from '../content/templates';
-import { nextHintCount, startingView, withCompleted } from './missionState';
+import { nextHintCount, startingView, traceJournalEntry, withCompleted } from './missionState';
 import { resolveEnvironment } from './environment';
 import { importPositions } from './importLayout';
-import type { BottomPanelState, Persistence, ProjectSummary } from './persistence';
+import type { BottomPanelState, MissionStart, Persistence, ProjectSummary } from './persistence';
 
 enablePatches();
 
@@ -83,6 +94,7 @@ export interface History {
 export interface Toast {
   kind: 'info' | 'error';
   text: string;
+  action?: { label: string; run(): void };
 }
 
 export interface LabDeps {
@@ -96,6 +108,11 @@ export type View = 'services' | 'topology' | 'config';
 export interface Selection {
   type: 'service' | 'host' | 'network' | 'dnsZone' | 'edge';
   id: string;
+}
+
+export interface ChangesBase {
+  project: LabProject;
+  label: string;
 }
 
 export interface LabState {
@@ -115,7 +132,19 @@ export interface LabState {
   missionId: string | null;
   hintsShown: number;
   missionCollapsed: boolean;
+  /** Epoch milliseconds; set only while the open project is a generated incident. */
+  incidentStartedAt: number | null;
+  /** Epoch milliseconds of the first completion, kept so the duration stops when the work does. */
+  missionCompletedAt: number | null;
   completedMissions: readonly string[];
+  diagnosis: DiagnosisState;
+  /** Best diagnose-first score per mission or incident id. */
+  bestScores: Readonly<Record<string, number>>;
+  /** What the open mission did so far, newest last; empty outside missions. */
+  journal: readonly JournalEntry[];
+  missionStart: MissionStart | null;
+  /** In memory only: the Changes tab diffs the generated files against this project. */
+  changesBase: ChangesBase | null;
   /** False until the last-opened project has been looked up, so the template dialog does not flash. */
   ready: boolean;
 
@@ -138,7 +167,11 @@ export interface LabState {
   promote(sourceId: EnvironmentId, targetId: EnvironmentId, changeIds: string[]): void;
   /** Adds the services of a compose file to the active environment as one undo step; returns the error text on failure. */
   importCompose(yamlText: string, hostId: HostId | null): string | null;
+  /** Adds one proxy built from a Caddyfile or nginx.conf (plus stand-in apps for unknown upstreams) as one undo step; returns the error text on failure. */
+  importProxyConfig(engine: ProxyImportEngine, text: string, hostId: HostId | null): string | null;
   setTrace(request: TraceRequest | null): void;
+  /** Makes the current project the point the Changes tab compares against. */
+  resetChangesBase(): void;
   openTrace(request: TraceRequest): void;
   setBottomPanel(patch: Partial<BottomPanelState>): void;
   toggleAuditRule(id: string): void;
@@ -176,15 +209,24 @@ export interface LabState {
   newProject(templateId: ProjectTemplate['id']): void;
   startMission(id: string): void;
   revealHint(): void;
+  /** Does nothing outside a mission; the time is filled in here. */
+  recordJournal(entry: Omit<JournalEntry, 'at'>): void;
   setMissionCollapsed(collapsed: boolean): void;
+  /** Fixes the solve time of the open incident the first time it is complete; later calls change nothing. */
+  recordMissionCompleted(): void;
   /** Returns true only the first time a mission is recorded as completed. */
   recordMissionComplete(id: string): boolean;
+  setDiagnoseEnabled(enabled: boolean): void;
+  guessLayer(key: string, kind: GuessKind): void;
+  showAudit(): void;
+  /** Keeps the best score of the open mission; does nothing when diagnose first is off. */
+  recordBestScore(): void;
   openProject(id: string): Promise<void>;
   deleteProject(id: string): Promise<void>;
   listProjects(): Promise<ProjectSummary[]>;
   importProject(text: string): Promise<void>;
   renameProject(name: string): void;
-  showToast(kind: Toast['kind'], text: string): void;
+  showToast(kind: Toast['kind'], text: string, action?: Toast['action']): void;
   dismissToast(): void;
 }
 
@@ -241,12 +283,15 @@ export function createLabStore(deps: LabDeps): LabStore {
       return { selection: alive ? selection : null };
     };
 
-    const showToast = (kind: Toast['kind'], text: string): void => {
+    const showToast = (kind: Toast['kind'], text: string, action?: Toast['action']): void => {
       clearTimeout(toastTimer);
-      set({ toast: { kind, text } });
-      toastTimer = setTimeout(() => {
-        set({ toast: null });
-      }, TOAST_MS);
+      set({ toast: action ? { kind, text, action } : { kind, text } });
+      toastTimer = setTimeout(
+        () => {
+          set({ toast: null });
+        },
+        action ? TOAST_MS * 2 : TOAST_MS,
+      );
     };
 
     const commit = (
@@ -322,17 +367,36 @@ export function createLabStore(deps: LabDeps): LabStore {
     const open = (project: LabProject): void => {
       persistence.setLastProjectId(project.id);
       const storedMission = persistence.getMissionId(project.id);
-      const missionId = MISSIONS.some((m) => m.id === storedMission) ? storedMission : null;
+      const restored = findMission(storedMission);
+      const missionId = restored === null ? null : storedMission;
+      const isIncident = restored?.incident !== undefined;
       set({
         missionId,
+        incidentStartedAt: isIncident ? persistence.getIncidentStarted(project.id) : null,
+        missionCompletedAt:
+          missionId === null ? null : persistence.getMissionCompletedAt(project.id),
         hintsShown: missionId === null ? 0 : persistence.getMissionHints(project.id),
         missionCollapsed: missionId === null ? false : persistence.getMissionCollapsed(project.id),
+        diagnosis:
+          missionId === null
+            ? initialDiagnosis(false)
+            : persistence.getDiagnosis(project.id, isIncident),
+        journal: missionId === null ? [] : persistence.getJournal(project.id),
+        missionStart: missionId === null ? null : persistence.getMissionStart(project.id),
         project,
+        changesBase: { project, label: missionId === null ? 'opened' : 'mission start' },
         history: EMPTY_HISTORY,
         selection: null,
         trace: null,
         activeEnvironmentId: persistence.getEnvironmentId(project.id),
       });
+    };
+
+    const recordTrace = (request: TraceRequest | null): void => {
+      const { project, missionId } = get();
+      if (!project || missionId === null || request === null) return;
+      const entry = traceJournalEntry(project.graph, request);
+      if (entry) get().recordJournal(entry);
     };
 
     const travel = (from: 'past' | 'future'): void => {
@@ -364,7 +428,14 @@ export function createLabStore(deps: LabDeps): LabStore {
       missionId: null,
       hintsShown: 0,
       missionCollapsed: false,
+      incidentStartedAt: null,
+      missionCompletedAt: null,
       completedMissions: persistence.getCompletedMissions(),
+      diagnosis: initialDiagnosis(false),
+      bestScores: persistence.getBestScores(),
+      journal: [],
+      missionStart: null,
+      changesBase: null,
       selection: null,
       history: EMPTY_HISTORY,
       toast: null,
@@ -375,6 +446,8 @@ export function createLabStore(deps: LabDeps): LabStore {
           const id = persistence.getLastProjectId();
           const project = id === null ? null : await persistence.loadProject(id);
           if (project) open(project);
+          const projects = await persistence.listProjects();
+          persistence.pruneMissionRecords(projects.map((summary) => summary.id));
         } catch (error) {
           showToast('error', errorText(error));
         } finally {
@@ -589,14 +662,68 @@ export function createLabStore(deps: LabDeps): LabStore {
         return null;
       },
 
+      importProxyConfig(engine, text, hostId) {
+        const holder: { nodeIds: NodeId[]; notes: string[]; routes: number; error: string | null } =
+          { nodeIds: [], notes: [], routes: 0, error: null };
+        const environmentId = activeId();
+        const done = commit(
+          engine === 'caddy' ? 'Import Caddyfile' : 'Import nginx.conf',
+          (draft) => {
+            const graph = structuredClone(current(draft.graph));
+            const result = importProxyConfigIntoGraph(
+              graph,
+              text,
+              { engine, hostId, environmentId },
+              random,
+            );
+            if ('error' in result) {
+              holder.error = result.error;
+              return;
+            }
+            holder.nodeIds = result.nodeIds;
+            holder.notes = result.notes;
+            const proxy = graph.nodes.find((node) => node.id === result.nodeIds[0]);
+            holder.routes = proxy?.kind === 'proxy' ? proxy.routes.length : 0;
+            draft.graph = graph;
+            const kinds = result.nodeIds.map(
+              (id) => graph.nodes.find((node) => node.id === id)?.kind ?? 'app',
+            );
+            const spots = importPositions(Object.values(draft.layout), kinds);
+            result.nodeIds.forEach((id, index) => {
+              const spot = spots[index];
+              if (spot) draft.layout[id] = spot;
+            });
+          },
+          () => holder.error === null && holder.nodeIds.length > 0,
+        );
+        if (!done) return holder.error ?? 'Nothing was imported.';
+        const imported = `Imported a proxy with ${plural(holder.routes, 'route')}.`;
+        showToast(
+          'info',
+          holder.notes.length === 0
+            ? imported
+            : `${imported} ${plural(holder.notes.length, 'note')} about what was skipped or guessed.`,
+        );
+        return null;
+      },
+
       setTrace(request) {
         set({ trace: request });
+        recordTrace(request);
+      },
+
+      resetChangesBase() {
+        const { project } = get();
+        if (!project) return;
+        const time = now().toTimeString().slice(0, 5);
+        set({ changesBase: { project, label: `baseline set at ${time}` } });
       },
 
       openTrace(request) {
         const bottomPanel: BottomPanelState = { open: true, tab: 'trace' };
         persistence.setBottomPanel(bottomPanel);
         set({ trace: request, bottomPanel });
+        recordTrace(request);
       },
 
       setBottomPanel(patch) {
@@ -790,10 +917,14 @@ export function createLabStore(deps: LabDeps): LabStore {
       },
 
       startMission(id) {
-        const mission = MISSIONS.find((m) => m.id === id);
+        const mission = findMission(id);
         if (!mission) return;
         const project = mission.build(random, now());
         persistence.setMissionId(project.id, mission.id);
+        persistence.setMissionStart(project.id, { at: now().getTime(), graph: project.graph });
+        persistence.setJournal(project.id, []);
+        if (mission.incident !== undefined)
+          persistence.setIncidentStarted(project.id, now().getTime());
         open(project);
         const view = startingView(mission);
         persistence.setView(view);
@@ -802,12 +933,25 @@ export function createLabStore(deps: LabDeps): LabStore {
 
       revealHint() {
         const { project, missionId, hintsShown } = get();
-        const mission = MISSIONS.find((m) => m.id === missionId);
+        const mission = findMission(missionId);
         if (!project || !mission) return;
         const next = nextHintCount(hintsShown, mission.hints.length);
         if (next === hintsShown) return;
         persistence.setMissionHints(project.id, next);
         set({ hintsShown: next });
+        get().recordJournal({
+          kind: 'hint',
+          text: `Hint ${String(next)} of ${String(mission.hints.length)}`,
+          ok: true,
+        });
+      },
+
+      recordJournal(entry) {
+        const { project, missionId, journal } = get();
+        if (!project || missionId === null) return;
+        const next = appendJournal(journal, { ...entry, at: now().getTime() });
+        persistence.setJournal(project.id, next);
+        set({ journal: next });
       },
 
       setMissionCollapsed(collapsed) {
@@ -817,6 +961,14 @@ export function createLabStore(deps: LabDeps): LabStore {
         set({ missionCollapsed: collapsed });
       },
 
+      recordMissionCompleted() {
+        const { project, missionId, missionCompletedAt } = get();
+        if (!project || missionId === null || missionCompletedAt !== null) return;
+        const completedAt = now().getTime();
+        persistence.setMissionCompletedAt(project.id, completedAt);
+        set({ missionCompletedAt: completedAt });
+      },
+
       recordMissionComplete(id) {
         const { completedMissions } = get();
         const next = withCompleted(completedMissions, id);
@@ -824,6 +976,40 @@ export function createLabStore(deps: LabDeps): LabStore {
         persistence.setCompletedMissions([...next]);
         set({ completedMissions: next });
         return true;
+      },
+
+      setDiagnoseEnabled(enabled) {
+        const { project, missionId, diagnosis } = get();
+        if (!project || missionId === null || diagnosis.enabled === enabled) return;
+        const next = { ...diagnosis, enabled };
+        persistence.setDiagnosis(project.id, next);
+        set({ diagnosis: next });
+      },
+
+      guessLayer(key, kind) {
+        const { project, missionId, diagnosis } = get();
+        if (!project || missionId === null) return;
+        const next = applyGuess(diagnosis, key, kind);
+        if (next === diagnosis) return;
+        persistence.setDiagnosis(project.id, next);
+        set({ diagnosis: next });
+      },
+
+      showAudit() {
+        const { project, missionId, diagnosis } = get();
+        if (!project || missionId === null || diagnosis.auditShown) return;
+        const next = { ...diagnosis, auditShown: true };
+        persistence.setDiagnosis(project.id, next);
+        set({ diagnosis: next });
+      },
+
+      recordBestScore() {
+        const { missionId, diagnosis, hintsShown, bestScores } = get();
+        if (missionId === null || !diagnosis.enabled) return;
+        const next = withBestScore(bestScores, missionId, scoreOf(diagnosis, hintsShown));
+        if (next === bestScores) return;
+        persistence.setBestScores(next);
+        set({ bestScores: next });
       },
 
       async openProject(id) {
@@ -850,6 +1036,11 @@ export function createLabStore(deps: LabDeps): LabStore {
               missionId: null,
               hintsShown: 0,
               missionCollapsed: false,
+              incidentStartedAt: null,
+              missionCompletedAt: null,
+              diagnosis: initialDiagnosis(false),
+              journal: [],
+              missionStart: null,
             });
           }
         } catch (error) {

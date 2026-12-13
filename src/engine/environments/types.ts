@@ -31,6 +31,8 @@ export type EnvField =
   | 'performance'
   | 'autoscaling'
   | 'release'
+  | 'logging'
+  | 'backup'
   | 'loadBalancing'
   | 'placement'
   | `variables.${string}`;

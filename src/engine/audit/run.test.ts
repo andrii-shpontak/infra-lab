@@ -38,6 +38,7 @@ describe('AUDIT_RULES', () => {
       'empty-secret',
       'environments-share-network',
       'route-not-reachable',
+      'acme-cannot-validate',
       'no-health-checks-in-pool',
       'pool-exceeds-db-connections',
       'active-without-healthcheck',
@@ -50,8 +51,13 @@ describe('AUDIT_RULES', () => {
       'k8s-hpa-no-requests',
       'k8s-hpa-no-metrics',
       'k8s-ingress-no-controller',
+      'k8s-no-cert-manager',
       'k8s-db-no-pvc',
       'k8s-single-replica-prod',
+      'container-oom',
+      'disk-full',
+      'disk-almost-full',
+      'database-no-backup',
     ]);
     for (const rule of AUDIT_RULES) {
       expect(rule.docsUrl).toMatch(/^https:\/\//);

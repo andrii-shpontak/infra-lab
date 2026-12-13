@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TraceHop, TraceResult } from '../engine';
-import { INTERNET_KEY, linkKey, pathHighlight } from './tracePath';
+import { INTERNET_KEY, linkKey, neutralHighlight, packetSteps, pathHighlight } from './tracePath';
 
 const hop = (at: TraceHop['at'], status: TraceHop['status'] = 'pass'): TraceHop => ({
   layer: 'client',
@@ -51,5 +51,64 @@ describe('pathHighlight', () => {
     expect(
       pathHighlight(resultOf({ kind: 'service', nodeId: 'a' }, [hop(null)]), false),
     ).toBeNull();
+  });
+});
+
+describe('packetSteps', () => {
+  const withLayer = (
+    layer: TraceHop['layer'],
+    at: TraceHop['at'],
+    status: TraceHop['status'] = 'pass',
+  ): TraceHop => ({
+    ...hop(at, status),
+    layer,
+  });
+
+  it('starts at Internet, merges neighbours in one place and takes the worst status', () => {
+    const result = resultOf({ kind: 'internet' }, [
+      withLayer('dns', { type: 'dnsZone', id: 'z' }),
+      withLayer('cloud-firewall', { type: 'host', id: 'h' }),
+      withLayer('host-firewall', { type: 'host', id: 'h' }, 'fail'),
+      withLayer('listener', { type: 'host', id: 'h' }),
+    ]);
+    expect(packetSteps(result, true)).toEqual([
+      { key: INTERNET_KEY, status: 'pass', layers: [] },
+      { key: 'zone:z', status: 'pass', layers: ['dns'] },
+      { key: 'host:h', status: 'fail', layers: ['cloud-firewall', 'host-firewall', 'listener'] },
+    ]);
+  });
+
+  it('attaches hops without a place to the previous stop', () => {
+    const result = resultOf({ kind: 'laptop', ip: '1.1.1.1' }, [
+      withLayer('client', null),
+      withLayer('routing', { type: 'host', id: 'h' }),
+      withLayer('proxy', null, 'warn'),
+    ]);
+    expect(packetSteps(result, true)).toEqual([
+      { key: INTERNET_KEY, status: 'pass', layers: ['client'] },
+      { key: 'host:h', status: 'warn', layers: ['routing', 'proxy'] },
+    ]);
+  });
+
+  it('has no Internet stop for service sources or without the Internet node', () => {
+    const hops = [withLayer('container', { type: 'service', id: 's' })];
+    expect(packetSteps(resultOf({ kind: 'service', nodeId: 'a' }, hops), true)).toHaveLength(1);
+    expect(packetSteps(resultOf({ kind: 'internet' }, hops), false)).toHaveLength(1);
+    expect(packetSteps(resultOf({ kind: 'internet' }, []), false)).toEqual([]);
+  });
+});
+
+describe('neutralHighlight', () => {
+  it('keeps the path and drops every status', () => {
+    const result = resultOf({ kind: 'internet' }, [
+      hop({ type: 'host', id: 'a' }),
+      hop({ type: 'host', id: 'b' }, 'fail'),
+    ]);
+    const highlight = pathHighlight(result, false);
+    if (!highlight) throw new Error('path expected');
+    const neutral = neutralHighlight(highlight);
+    expect([...neutral.statuses.keys()]).toEqual([...highlight.statuses.keys()]);
+    expect([...neutral.statuses.values()]).toEqual(['neutral', 'neutral']);
+    expect([...neutral.links.values()]).toEqual(['neutral']);
   });
 });

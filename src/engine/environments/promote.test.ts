@@ -65,7 +65,12 @@ describe('promoteChanges', () => {
   it('promotes performance, autoscaling, release and load balancing', () => {
     const stack = twoEnvironments();
     const api = appNode(stack.graph, stack.stagingId, 'api');
-    api.performance = { cpuMsPerRequest: 40, dbQueriesPerRequest: 3, dbPoolSize: 4 };
+    api.performance = {
+      ...api.performance,
+      cpuMsPerRequest: 40,
+      dbQueriesPerRequest: 3,
+      dbPoolSize: 4,
+    };
     api.autoscaling = { min: 1, max: 5, targetCpuPercent: 60 };
     api.release = { strategy: 'canary', migration: 'breaking' };
     const edge = proxyNode(stack.graph, stack.stagingId, 'caddy');
@@ -95,6 +100,26 @@ describe('promoteChanges', () => {
       queryMs: 9,
       maxConnections: 50,
     });
+  });
+
+  it('copies peak memory, log volume, log rotation and backups', () => {
+    const stack = twoEnvironments();
+    const api = appNode(stack.graph, stack.stagingId, 'api');
+    api.performance = { ...api.performance, peakMemoryMb: 700, logMbPerDay: 90 };
+    api.logging = { maxSizeMb: 10, maxFiles: 3 };
+    const db = node(stack.graph, stack.stagingId, 'postgres');
+    if (db.kind !== 'database') throw new Error('database expected');
+    db.backup = { schedule: 'hourly', destination: 'object-storage', retentionDays: 7 };
+    const ids = ['api:performance', 'api:logging', 'postgres:backup'];
+    const result = promoteChanges(stack.graph, stack.stagingId, PRODUCTION_ID, ids, stack.random);
+    expect(result.applied).toBe(3);
+    const prod = appNode(stack.graph, PRODUCTION_ID, 'api');
+    expect(prod.performance).toMatchObject({ peakMemoryMb: 700, logMbPerDay: 90 });
+    expect(prod.logging).toEqual({ maxSizeMb: 10, maxFiles: 3 });
+    expect(prod.logging).not.toBe(api.logging);
+    const prodDb = node(stack.graph, PRODUCTION_ID, 'postgres');
+    expect(prodDb.kind === 'database' && prodDb.backup).toEqual(db.backup);
+    expect(diffEnvironments(stack.graph, stack.stagingId, PRODUCTION_ID).changes).toEqual([]);
   });
 
   it('applies every kind of simple field', () => {

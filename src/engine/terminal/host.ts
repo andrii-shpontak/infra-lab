@@ -2,9 +2,13 @@ import { parse } from 'yaml';
 import { generateProject } from '../generators';
 import { publishAddressProblem } from '../graph/validation';
 import { isCluster, kubernetesAddresses } from '../graph/kubernetes';
-import type { Environment, Host, InfraNode, PortPublish } from '../model/types';
+import type { Environment, Host, InfraGraph, InfraNode, PortPublish } from '../model/types';
 import { parseCidr } from '../net/ipv4';
-import { columns, hash, hex } from './format';
+import { bridgeName, columns, hash, hex } from './format';
+import { containerLogs, splitTail } from './logs';
+import { dockerInspect, dockerStats, dockerSystemDf } from './resourceCommands';
+import { hostMemory } from '../resources/memory';
+import { containerState } from '../resources/state';
 import { currentHost, failure, output, type TerminalContext, type TerminalResult } from './types';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -142,10 +146,14 @@ interface Container {
   environment: Environment;
   node: InfraNode;
   name: string;
+  /** The compose service name; a sidecar shares its database's node. */
+  service: string;
+  sidecar: boolean;
   image: string;
   command: string;
   healthy: boolean;
   ports: string;
+  status: string;
 }
 
 function portText(publish: PortPublish): string[] {
@@ -181,13 +189,48 @@ function composeImages(ctx: TerminalContext, host: Host, environment: Environmen
   return images;
 }
 
+/** Named volumes as `docker volume ls` shows them: the compose project (the environment) prefixes each name. */
+export function volumeNames(ctx: TerminalContext, host: Host): string[] {
+  const graph = ctx.project.graph;
+  const names: string[] = [];
+  for (const environment of graph.environments) {
+    const onHost = graph.nodes.filter(
+      (node) => node.environmentId === environment.id && node.placement?.hostId === host.id,
+    );
+    if (onHost.length === 0) continue;
+    const file = generatedFor(ctx, host).find(
+      (candidate) =>
+        candidate.environmentId === environment.id &&
+        basename(candidate.path) === 'docker-compose.yml',
+    );
+    const document: unknown = file === undefined ? null : parse(file.content);
+    const declared =
+      isRecord(document) && isRecord(document['volumes']) ? Object.keys(document['volumes']) : [];
+    for (const volume of declared) names.push(`${environment.name}_${volume}`);
+  }
+  return names;
+}
+
 const truncate = (text: string, length: number): string =>
   text.length > length ? `${text.slice(0, length - 1)}…` : text;
+
+function statusOf(graph: InfraGraph, node: InfraNode, killed: boolean, healthy: boolean): string {
+  if (killed) return 'Restarting (137) 8 seconds ago';
+  const state = containerState(graph, node);
+  if (state.status === 'restarting') return `Restarting (${String(state.exitCode)}) 8 seconds ago`;
+  return healthy ? 'Up 2 days (healthy)' : 'Up 2 days';
+}
 
 /** Containers that actually started: a service whose publication Docker refuses never runs. */
 function containersOn(ctx: TerminalContext, host: Host): Container[] {
   const graph = ctx.project.graph;
   const result: Container[] = [];
+  const { sidecars } = hostMemory(graph, host);
+  const killed = new Set(
+    hostMemory(graph, host)
+      .containers.filter((container) => container.killedBy !== null)
+      .map((container) => container.name),
+  );
   for (const environment of graph.environments) {
     const images = composeImages(ctx, host, environment);
     for (const node of graph.nodes) {
@@ -200,16 +243,36 @@ function containersOn(ctx: TerminalContext, host: Host): Container[] {
         const internal = node.listen
           .filter((listen) => !node.placement?.publish.some((p) => p.containerPort === listen.port))
           .map((listen) => `${String(listen.port)}/tcp`);
+        const name = `${environment.name}-${node.name}-${String(index)}`;
+        const healthy = node.kind === 'app' && node.healthcheck !== null;
         result.push({
           environment,
           node,
-          name: `${environment.name}-${node.name}-${String(index)}`,
+          name,
+          service: node.name,
+          sidecar: false,
           image: info?.image ?? node.name,
           command: `"${truncate(info?.command ?? 'docker-entrypoint.sh', 20)}"`,
-          healthy: node.kind === 'app' && node.healthcheck !== null,
+          healthy,
           ports: [...hostPorts, ...internal].join(', '),
+          status: statusOf(graph, node, killed.has(name), healthy),
         });
       }
+    }
+    for (const sidecar of sidecars.filter((c) => c.node.environmentId === environment.id)) {
+      const info = images.get(sidecar.service);
+      result.push({
+        environment,
+        node: sidecar.node,
+        name: sidecar.name,
+        service: sidecar.service,
+        sidecar: true,
+        image: info?.image ?? sidecar.service,
+        command: `"${truncate(info?.command ?? '/init.sh', 20)}"`,
+        healthy: false,
+        ports: '',
+        status: 'Up 2 days',
+      });
     }
   }
   return result;
@@ -223,6 +286,46 @@ const notOnCluster = (host: Host, command: string): TerminalResult | null =>
       )
     : null;
 
+function dockerLogs(
+  ctx: TerminalContext,
+  host: Host,
+  containers: Container[],
+  args: string[],
+): TerminalResult {
+  const { tail, rest } = splitTail(args, true);
+  const name = rest.find((arg) => !arg.startsWith('-'));
+  if (name === undefined) {
+    return failure(
+      '"docker logs" requires exactly 1 argument.',
+      'Usage: docker logs [--tail N] <container>. Container names come from docker ps.',
+    );
+  }
+  const active = activeEnvironment(ctx);
+  const matches = containers.filter(
+    (container) => container.name === name || container.service === name,
+  );
+  const found = matches.find((container) => container.environment.id === active?.id) ?? matches[0];
+  if (found === undefined) {
+    const elsewhere = ctx.project.graph.nodes.find((node) => node.name === name);
+    const where = ctx.project.graph.hosts.find((h) => h.id === elsewhere?.placement?.hostId);
+    return failure(
+      `Error response from daemon: No such container: ${name}`,
+      where === undefined
+        ? `${host.name} runs no container called ${name}. docker ps lists what runs here.`
+        : where.id === host.id
+          ? `${name} is placed on ${host.name} but never started: Docker refused its port publication, so there is no container to read logs from.`
+          : `${name} runs on ${where.name}, not on ${host.name}. Pick ${where.name} in the host list to read its logs.`,
+    );
+  }
+  if (found.sidecar) {
+    return output(
+      `# note: the model writes no log lines for ${found.service}; it only shows up in docker ps and docker stats.`,
+    );
+  }
+  const lines = containerLogs(ctx.project.graph, found.node, { simEvents: ctx.simEvents ?? null });
+  return output((tail === null ? lines : lines.slice(Math.max(0, lines.length - tail))).join('\n'));
+}
+
 export function docker(ctx: TerminalContext, args: string[]): TerminalResult {
   const target = onServer(ctx, 'docker');
   if ('result' in target) return target.result;
@@ -231,6 +334,10 @@ export function docker(ctx: TerminalContext, args: string[]): TerminalResult {
   if (refused) return refused;
   const [sub, second] = args.filter((arg) => !arg.startsWith('-'));
   const containers = containersOn(ctx, host);
+  if (args[0] === 'logs') return dockerLogs(ctx, host, containers, args.slice(1));
+  if (sub === 'stats') return dockerStats(ctx, host, args.slice(args.indexOf('stats') + 1));
+  if (sub === 'inspect') return dockerInspect(ctx, host, args.slice(args.indexOf('inspect') + 1));
+  if (sub === 'system' && second === 'df') return dockerSystemDf(ctx, host, volumeNames(ctx, host));
   const idOf = (container: Container): string => hex(container.name, 12);
 
   if (sub === 'ps') {
@@ -241,7 +348,7 @@ export function docker(ctx: TerminalContext, args: string[]): TerminalResult {
         container.image,
         container.command,
         '2 days ago',
-        container.healthy ? 'Up 2 days (healthy)' : 'Up 2 days',
+        container.status,
         container.ports,
         container.name,
       ]);
@@ -266,10 +373,18 @@ export function docker(ctx: TerminalContext, args: string[]): TerminalResult {
         const name = `${container.environment.name}_${network.name}`;
         if (seen.has(name)) continue;
         seen.add(name);
-        rows.push([hex(`${host.id}:${name}`, 12), name, 'bridge', 'local']);
+        rows.push([hex(network.id, 12), name, 'bridge', 'local']);
       }
     }
     return output(columns(rows));
+  }
+  if (sub === 'volume' && second === 'ls') {
+    return output(
+      columns([
+        ['DRIVER', 'VOLUME NAME'],
+        ...volumeNames(ctx, host).map((name) => ['local', name]),
+      ]),
+    );
   }
   if (sub === 'compose' && second === 'ps') {
     const environment = activeEnvironment(ctx);
@@ -279,9 +394,9 @@ export function docker(ctx: TerminalContext, args: string[]): TerminalResult {
         container.name,
         container.image,
         container.command,
-        container.node.name,
+        container.service,
         '2 days ago',
-        container.healthy ? 'Up 2 days (healthy)' : 'Up 2 days',
+        container.status,
         container.ports,
       ]);
     }
@@ -289,7 +404,7 @@ export function docker(ctx: TerminalContext, args: string[]): TerminalResult {
   }
   return failure(
     `docker: '${[sub, second].filter((word) => word !== undefined).join(' ')}' is not supported here.`,
-    'This terminal answers docker ps, docker network ls and docker compose ps; they read the same placements as the Topology view.',
+    'This terminal answers docker ps, logs, stats, inspect, network ls, volume ls, system df and compose ps; they read the same placements as the Topology view.',
   );
 }
 
@@ -399,7 +514,7 @@ export function ipAddr(ctx: TerminalContext): TerminalResult {
       const base = parseCidr(network.cidr);
       if (base === null) continue;
       const gateway = [24, 16, 8, 0].map((shift) => ((base.network + 1) >>> shift) & 255).join('.');
-      add(`br-${hex(network.id, 12)}`, `${gateway}/${String(base.prefix)}`);
+      add(bridgeName(network.id), `${gateway}/${String(base.prefix)}`);
     }
   }
   return output(lines.join('\n'));

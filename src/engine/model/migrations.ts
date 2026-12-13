@@ -1,5 +1,6 @@
 import {
   DEFAULT_APP_PERFORMANCE,
+  DEFAULT_DISK_GB,
   DEFAULT_ORIGIN_TLS,
   defaultCloudflareSettings,
   DEFAULT_DATABASE_PERFORMANCE,
@@ -169,18 +170,66 @@ function migrateV5(project: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+function migrateAppV6(node: Record<string, unknown>): Record<string, unknown> {
+  const resources = node['resources'];
+  const memoryMb = isRecord(resources) ? resources['memoryMb'] : undefined;
+  const peakMemoryMb =
+    typeof memoryMb === 'number'
+      ? Math.min(DEFAULT_APP_PERFORMANCE.peakMemoryMb, Math.round(memoryMb / 2))
+      : DEFAULT_APP_PERFORMANCE.peakMemoryMb;
+  const performance = isRecord(node['performance']) ? node['performance'] : {};
+  return {
+    ...node,
+    performance: { ...performance, peakMemoryMb, logMbPerDay: DEFAULT_APP_PERFORMANCE.logMbPerDay },
+    logging: null,
+  };
+}
+
+function migrateV6(project: Record<string, unknown>): Record<string, unknown> {
+  const graph = project['graph'];
+  if (!isRecord(graph)) return { ...project, schemaVersion: 7 };
+  return {
+    ...project,
+    schemaVersion: 7,
+    graph: {
+      ...graph,
+      nodes: mapList(graph['nodes'], (node) => {
+        if (!isRecord(node)) return node;
+        if (node['kind'] === 'app') return migrateAppV6(node);
+        if (node['kind'] === 'database') return { ...node, backup: null };
+        return node;
+      }),
+      hosts: mapList(graph['hosts'], (host) => {
+        if (!isRecord(host)) return host;
+        const kubernetes = host['kubernetes'];
+        return {
+          ...host,
+          diskGb: DEFAULT_DISK_GB,
+          kubernetes: isRecord(kubernetes) ? { ...kubernetes, certManager: true } : kubernetes,
+        };
+      }),
+    },
+  };
+}
+
 /** Brings a saved project of any known version up to the current schema; validation happens afterwards. */
 export function migrateProject(input: unknown): MigrationResult {
   if (!isRecord(input)) return { ok: true, value: input };
   const version = input['schemaVersion'];
   if (version === 1) {
-    return { ok: true, value: migrateV5(migrateV4(migrateV3(migrateV2(migrateV1(input))))) };
+    return {
+      ok: true,
+      value: migrateV6(migrateV5(migrateV4(migrateV3(migrateV2(migrateV1(input)))))),
+    };
   }
-  if (version === 2) return { ok: true, value: migrateV5(migrateV4(migrateV3(migrateV2(input)))) };
-  if (version === 3) return { ok: true, value: migrateV5(migrateV4(migrateV3(input))) };
-  if (version === 4) return { ok: true, value: migrateV5(migrateV4(input)) };
-  if (version === 5) return { ok: true, value: migrateV5(input) };
-  if (typeof version === 'number' && version !== 6) {
+  if (version === 2) {
+    return { ok: true, value: migrateV6(migrateV5(migrateV4(migrateV3(migrateV2(input))))) };
+  }
+  if (version === 3) return { ok: true, value: migrateV6(migrateV5(migrateV4(migrateV3(input)))) };
+  if (version === 4) return { ok: true, value: migrateV6(migrateV5(migrateV4(input))) };
+  if (version === 5) return { ok: true, value: migrateV6(migrateV5(input)) };
+  if (version === 6) return { ok: true, value: migrateV6(input) };
+  if (typeof version === 'number' && version !== 7) {
     return { ok: false, error: `Unsupported schemaVersion ${String(version)}` };
   }
   return { ok: true, value: input };

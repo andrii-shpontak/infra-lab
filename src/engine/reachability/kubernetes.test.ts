@@ -16,6 +16,7 @@ import {
   pub,
   STAGING_ID,
 } from '../testing';
+import { acmeProblem } from './acme';
 import { trace } from './trace';
 import type { TraceResult } from './types';
 
@@ -127,6 +128,118 @@ describe('LoadBalancer and NodePort Services', () => {
     });
     allowIn(lab.cluster, 30080);
     expect(trace(lab.graph, fromInternet(target)).outcome.kind).toBe('reached');
+  });
+});
+
+describe('Ingress TLS through cert-manager', () => {
+  const URL = 'https://app.example.com';
+
+  function lab(controller: 'ingress-nginx' | 'traefik', certManager: boolean) {
+    const k8s = new K8sLab({ ingressController: controller, certManager });
+    const api = k8s.place(app('api'));
+    const ingress = k8s.place(
+      proxy('web-ingress', [{ host: 'app.example.com', target: api }], 'ingress'),
+    );
+    ingress.tls = 'auto';
+    return { k8s, api, ingress };
+  }
+
+  it.each([
+    ['ingress-nginx', 'Kubernetes Ingress Controller Fake Certificate'],
+    ['traefik', 'TRAEFIK DEFAULT CERT'],
+  ] as const)('serves the %s fake certificate when cert-manager is missing', (controller, cert) => {
+    const { k8s } = lab(controller, false);
+    k8s.dns('app', need(k8s.cluster.publicIp, 'ip'));
+    const result = trace(k8s.graph, fromInternet(URL));
+    expect(result.outcome).toMatchObject({
+      kind: 'blocked',
+      symptom: `curl: (60) SSL certificate problem: self-signed certificate (${cert})`,
+    });
+    expect(result.hops.at(-1)).toMatchObject({ layer: 'ingress', status: 'fail' });
+    expect(result.hops.at(-1)?.fix).toContain('ClusterIssuer');
+    expect(result.hops.at(-1)?.docsUrl).toBe('https://cert-manager.io/docs/installation/');
+  });
+
+  it('issues the certificate over the public path when cert-manager is installed', () => {
+    const { k8s, api } = lab('ingress-nginx', true);
+    k8s.dns('app', need(k8s.cluster.publicIp, 'ip'));
+    const result = trace(k8s.graph, fromInternet(URL));
+    expect(result.outcome).toEqual({ kind: 'reached', target: { type: 'service', id: api.id } });
+  });
+
+  it('answers the validation probe at the Ingress itself', () => {
+    const { k8s, ingress } = lab('traefik', true);
+    k8s.dns('app', need(k8s.cluster.publicIp, 'ip'));
+    const result = trace(k8s.graph, {
+      source: { kind: 'internet' },
+      target: 'http://app.example.com/.well-known/acme-challenge/probe',
+      purpose: 'acme',
+    });
+    expect(result.outcome).toEqual({
+      kind: 'reached',
+      target: { type: 'service', id: ingress.id },
+    });
+  });
+
+  it('reports the cert-manager self-check error for each way the challenge can fail', () => {
+    const url = 'http://app.example.com/.well-known/acme-challenge/probe';
+    const selfCheck = (cause: string): string =>
+      `Waiting for HTTP-01 challenge propagation: failed to perform self check GET request '${url}': Get "${url}": ${cause}`;
+
+    const noDns = lab('ingress-nginx', true);
+    expect(acmeProblem(noDns.k8s.graph, noDns.ingress, 'app.example.com')?.error).toBe(
+      selfCheck('dial tcp: lookup app.example.com on 10.43.0.10:53: no such host'),
+    );
+
+    const lost = lab('ingress-nginx', true);
+    lost.k8s.dns('app', '198.51.100.77');
+    expect(acmeProblem(lost.k8s.graph, lost.ingress, 'app.example.com')?.error).toBe(
+      selfCheck('dial tcp 198.51.100.77:80: i/o timeout'),
+    );
+
+    const refused = lab('traefik', true);
+    const empty = createHost('hetzner', refused.k8s.graph, refused.k8s.random);
+    refused.k8s.graph.hosts.push(empty);
+    refused.k8s.dns('app', need(empty.publicIp, 'ip'));
+    expect(acmeProblem(refused.k8s.graph, refused.ingress, 'app.example.com')?.error).toBe(
+      selfCheck(`dial tcp ${need(empty.publicIp, 'ip')}:80: connect: connection refused`),
+    );
+
+    const stranger = lab('ingress-nginx', true);
+    const other = createHost('hetzner', stranger.k8s.graph, stranger.k8s.random);
+    stranger.k8s.graph.hosts.push(other);
+    const web = app('stranger');
+    web.listen = [{ address: '0.0.0.0', port: 80, protocol: 'http' }];
+    deploy(stranger.k8s.graph, web, other, [pub(80)]);
+    stranger.k8s.dns('app', need(other.publicIp, 'ip'));
+    expect(acmeProblem(stranger.k8s.graph, stranger.ingress, 'app.example.com')?.error).toBe(
+      "Waiting for HTTP-01 challenge propagation: wrong status code '404', expected '200'",
+    );
+  });
+
+  it('blocks https with the controller default certificate while validation fails', () => {
+    const { k8s } = lab('traefik', true);
+    k8s.dns('app', need(k8s.cluster.publicIp, 'ip'));
+    k8s.cluster.cloudFirewall.enabled = true;
+    allowIn(k8s.cluster, 443);
+    const result = trace(k8s.graph, fromInternet(URL));
+    expect(result.outcome).toMatchObject({
+      kind: 'blocked',
+      symptom: expect.stringContaining('TRAEFIK DEFAULT CERT') as string,
+    });
+  });
+
+  it('has nothing to validate without a controller or for a plain-HTTP Ingress', () => {
+    const noController = new K8sLab({ ingressController: null });
+    const api = noController.place(app('api'));
+    const ingress = noController.place(
+      proxy('web-ingress', [{ host: 'app.example.com', target: api }], 'ingress'),
+    );
+    ingress.tls = 'auto';
+    expect(acmeProblem(noController.graph, ingress, 'app.example.com')).toBeNull();
+    const plain = lab('ingress-nginx', true);
+    plain.ingress.tls = 'off';
+    expect(acmeProblem(plain.k8s.graph, plain.ingress, 'app.example.com')).toBeNull();
   });
 });
 

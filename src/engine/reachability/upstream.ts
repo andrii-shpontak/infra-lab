@@ -1,8 +1,16 @@
 import { containerAddresses } from '../graph/derived';
 import { nodeLabel } from '../environments/helpers';
-import type { InfraNode, ProxyNode, ProxyRoute } from '../model/types';
-import { CLOUDFLARE_DOCS, K8S_DOCS } from '../net/docs';
+import type {
+  InfraGraph,
+  InfraNode,
+  KubernetesCluster,
+  ProxyNode,
+  ProxyRoute,
+} from '../model/types';
+import { CERT_MANAGER_DOCS, CLOUDFLARE_DOCS, K8S_DOCS } from '../net/docs';
 import { parseIpv4 } from '../net/ipv4';
+import { containerState } from '../resources/state';
+import { acmeProblem } from './acme';
 import { clusterOf } from '../graph/kubernetes';
 import { ingressUpstream, k8sConnect } from './cluster';
 import { addHop, block, serviceAt, symptom, type Run } from './run';
@@ -36,6 +44,16 @@ export function container(
   const listeners = node.listen.filter((listen) => listen.port === port);
   const listener = listeners.find((l) => l.address !== '127.0.0.1') ?? listeners[0];
   const refusal = via === 'publish' ? 'reset' : 'refused';
+
+  const state = containerState(run.graph, node);
+  if (state.status === 'restarting') {
+    return block(run, 'container', state.title, state.detail, {
+      at,
+      fix: state.fix,
+      docsUrl: state.docsUrl,
+      symptom: symptom(run, 'refused', ip),
+    });
+  }
 
   if (listener === undefined) {
     const ports = [...new Set(node.listen.map((l) => l.port))];
@@ -167,6 +185,18 @@ export function enterProxy(run: Run, node: ProxyNode): TraceOutcome {
         symptom: symptom(run, 'reset'),
       },
     );
+  }
+
+  if (run.acme && run.proxyDepth === 1 && !run.upstream) {
+    addHop(
+      run,
+      layer,
+      'pass',
+      `${node.name} answers the validation request itself`,
+      'The ACME client built into the proxy serves the challenge response before any route is looked at.',
+      { at },
+    );
+    return { kind: 'reached', target: { type: 'service', id: node.id } };
   }
 
   const handshake = presentCertificate(run, node);
@@ -309,7 +339,7 @@ function presentCertificate(run: Run, node: ProxyNode): TraceOutcome | null {
       },
     );
   }
-  if (node.tls === 'auto') return null;
+  if (node.tls === 'auto') return run.edge === null ? missingCertificate(run, node) : null;
   if (run.edge === null) {
     addHop(
       run,
@@ -356,6 +386,51 @@ function presentCertificate(run: Run, node: ProxyNode): TraceOutcome | null {
     );
   }
   return null;
+}
+
+const fakeCertificateSymptom = (controller: KubernetesCluster['ingressController']): string =>
+  `curl: (60) SSL certificate problem: self-signed certificate (${controller === 'traefik' ? 'TRAEFIK DEFAULT CERT' : 'Kubernetes Ingress Controller Fake Certificate'})`;
+
+/** A tls: auto proxy has no certificate until Let's Encrypt has validated the name. */
+function missingCertificate(run: Run, node: ProxyNode): TraceOutcome | null {
+  const { host } = run.target;
+  const cluster = node.engine === 'ingress' ? clusterOf(run.graph, node) : null;
+  if (cluster !== null && !cluster.kubernetes.certManager) {
+    return block(
+      run,
+      'ingress',
+      `${node.name} has no certificate for ${host}: ${cluster.name} has no cert-manager`,
+      `Something has to request the certificate named in the Ingress's tls section and store it in the secret ${node.name}-tls. That is cert-manager's job, and ${cluster.name} does not run it, so the secret never appears and the ingress controller falls back to its built-in self-signed certificate.`,
+      {
+        at: serviceAt(node),
+        fix: `Install cert-manager in ${cluster.name} and create a ClusterIssuer named letsencrypt (turn on cert-manager in the cluster settings).`,
+        docsUrl: CERT_MANAGER_DOCS.install,
+        symptom: fakeCertificateSymptom(cluster.kubernetes.ingressController),
+      },
+    );
+  }
+  const problem = acmeProblem(run.graph, node, host);
+  if (problem === null) return null;
+  const symptomByEngine: Partial<Record<ProxyNode['engine'], string>> = {
+    caddy: `curl: (35) TLS alert, internal error (Caddy has no certificate for ${host})`,
+    nginx: `nginx: [emerg] cannot load certificate "/etc/letsencrypt/live/${host}/fullchain.pem"`,
+    traefik: 'curl: (60) SSL certificate problem: self-signed certificate (TRAEFIK DEFAULT CERT)',
+  };
+  return block(
+    run,
+    cluster === null ? 'proxy' : 'ingress',
+    `${node.name} has no certificate for ${host}: Let's Encrypt could not validate it`,
+    `${problem.error}. ${problem.detail} ${node.name} asks for the certificate with ${problem.challenge}.`,
+    {
+      at: serviceAt(node),
+      fix: problem.fix,
+      docsUrl: problem.docsUrl,
+      symptom:
+        cluster === null
+          ? (symptomByEngine[node.engine] ?? symptom(run, 'tls'))
+          : fakeCertificateSymptom(cluster.kubernetes.ingressController),
+    },
+  );
 }
 
 interface PoolMember {
@@ -446,17 +521,19 @@ function balancedPool(
 }
 
 /**
- * A proxy on another server can't use Docker DNS, but it can dial the upstream's
- * private address, as `reverse_proxy 10.0.0.3:3000` does, when the upstream
- * publishes the port there. Anything else keeps the Docker DNS explanation.
+ * The private address a proxy on another server dials for an upstream, when the upstream
+ * publishes the port on a network both servers share. Ingress proxies never use it.
  */
-function proxyUpstream(run: Run, from: ProxyNode, to: InfraNode, port: number): TraceOutcome {
-  if (from.engine === 'ingress') return ingressUpstream(run, from, to, port);
-  const fromHost = run.graph.hosts.find((h) => h.id === from.placement?.hostId);
-  const toHost = run.graph.hosts.find((h) => h.id === to.placement?.hostId);
-  if (fromHost === undefined || toHost === undefined || fromHost.id === toHost.id) {
-    return dockerDns(run, from, to, port, 'http');
-  }
+export function privateUpstream(
+  graph: InfraGraph,
+  from: ProxyNode,
+  to: InfraNode,
+  port: number,
+): { ip: string; hostPort: number } | null {
+  if (from.engine === 'ingress') return null;
+  const fromHost = graph.hosts.find((h) => h.id === from.placement?.hostId);
+  const toHost = graph.hosts.find((h) => h.id === to.placement?.hostId);
+  if (fromHost === undefined || toHost === undefined || fromHost.id === toHost.id) return null;
   for (const iface of toHost.interfaces) {
     if (!fromHost.interfaces.some((ours) => ours.networkId === iface.networkId)) continue;
     const publish = to.placement?.publish.find(
@@ -465,16 +542,27 @@ function proxyUpstream(run: Run, from: ProxyNode, to: InfraNode, port: number): 
         p.containerPort === port &&
         (p.hostAddress === iface.ip || p.hostAddress === '0.0.0.0'),
     );
-    if (publish === undefined) continue;
-    const saved = run.target;
-    run.target = { ...saved, port: publish.hostPort, scheme: 'http' };
-    try {
-      return connectByAddress(run, from, iface.ip);
-    } finally {
-      run.target = saved;
-    }
+    if (publish !== undefined) return { ip: iface.ip, hostPort: publish.hostPort };
   }
-  return dockerDns(run, from, to, port, 'http');
+  return null;
+}
+
+/**
+ * A proxy on another server can't use Docker DNS, but it can dial the upstream's
+ * private address, as `reverse_proxy 10.0.0.3:3000` does, when the upstream
+ * publishes the port there. Anything else keeps the Docker DNS explanation.
+ */
+function proxyUpstream(run: Run, from: ProxyNode, to: InfraNode, port: number): TraceOutcome {
+  if (from.engine === 'ingress') return ingressUpstream(run, from, to, port);
+  const address = privateUpstream(run.graph, from, to, port);
+  if (address === null) return dockerDns(run, from, to, port, 'http');
+  const saved = run.target;
+  run.target = { ...saved, port: address.hostPort, scheme: 'http' };
+  try {
+    return connectByAddress(run, from, address.ip);
+  } finally {
+    run.target = saved;
+  }
 }
 
 /** Step 9: a container reaches another by its service name. */

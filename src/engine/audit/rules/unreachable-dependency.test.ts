@@ -10,6 +10,9 @@ import {
   proxy,
   variable,
 } from '../../testing';
+import { createCounterRandom } from '../../counterRandom';
+import { buildBaseline } from '../../../content/incidents/baselines';
+import { runAudit } from '../run';
 import { unreachableDependency } from './unreachable-dependency';
 
 describe('unreachable-dependency', () => {
@@ -82,5 +85,11 @@ describe('unreachable-dependency', () => {
         expect.stringContaining("ing can't reach api: NetworkPolicy drops the ingress controller"),
       ]);
     });
+  });
+
+  it('stays quiet for a proxy that dials an upstream on another server by its private address', () => {
+    const { graph } = buildBaseline('two-servers', 'test', createCounterRandom(), new Date(0));
+    const ids = runAudit(graph, new Set()).map((finding) => finding.ruleId);
+    expect(ids).not.toContain('unreachable-dependency');
   });
 });

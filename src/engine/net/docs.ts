@@ -66,3 +66,8 @@ export const K8S_DOCS = {
   kubectlCheatSheet: `${K8S}/reference/kubectl/quick-reference/`,
   portForward: `${K8S}/tasks/access-application-cluster/port-forward-access-application-cluster/`,
 } as const;
+
+export const CERT_MANAGER_DOCS = {
+  install: 'https://cert-manager.io/docs/installation/',
+  http01: 'https://cert-manager.io/docs/configuration/acme/http01/',
+} as const;

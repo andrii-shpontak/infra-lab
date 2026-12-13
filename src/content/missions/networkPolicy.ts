@@ -74,6 +74,7 @@ export const networkPolicy: Mission = {
       cni: 'flannel',
       ingressController: 'ingress-nginx',
       metricsServer: true,
+      certManager: true,
     });
     const ingress = addIngress(project, random, { x: 60, y: 80 });
     const web = addApp(

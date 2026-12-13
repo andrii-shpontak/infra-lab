@@ -5,6 +5,7 @@ import { HelpTip } from '../HelpTip';
 
 export function MissionList({ onStart }: { onStart: () => void }) {
   const completed = useLab((s) => s.completedMissions);
+  const bestScores = useLab((s) => s.bestScores);
   return (
     <section className="space-y-2">
       <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-white/50">
@@ -14,6 +15,7 @@ export function MissionList({ onStart }: { onStart: () => void }) {
       <ul className="max-h-80 space-y-2 overflow-y-auto">
         {MISSIONS.map((mission) => {
           const done = completed.includes(mission.id);
+          const best = bestScores[mission.id];
           return (
             <li key={mission.id}>
               <button
@@ -32,7 +34,14 @@ export function MissionList({ onStart }: { onStart: () => void }) {
                   {done ? <Check className="size-3.5" aria-label="Completed" /> : mission.number}
                 </span>
                 <span className="min-w-0 space-y-1">
-                  <span className="block text-sm font-medium">{mission.title}</span>
+                  <span className="flex items-center gap-2 text-sm font-medium">
+                    {mission.title}
+                    {best !== undefined && (
+                      <span className="rounded bg-amber-400/15 px-1.5 py-px text-[11px] font-normal text-amber-200">
+                        Best {best}
+                      </span>
+                    )}
+                  </span>
                   <span className="block text-xs text-white/50">{mission.tagline}</span>
                   <span className="flex flex-wrap gap-1">
                     {mission.topics.map((topic) => (

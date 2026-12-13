@@ -263,7 +263,9 @@ function ingressObject(
   if (proxy.tls === 'auto') {
     annotations['cert-manager.io/cluster-issuer'] = 'letsencrypt';
     notes.push({
-      message: `${proxy.name} asks cert-manager for a Let's Encrypt certificate (ClusterIssuer "letsencrypt"): install cert-manager and create that issuer, or the TLS secret ${proxy.name}-tls never appears.`,
+      message: cluster.kubernetes.certManager
+        ? `${proxy.name} asks cert-manager for a Let's Encrypt certificate through the ClusterIssuer "letsencrypt": apply ${clusterRoot(graph, cluster)}/cluster/ once, or the TLS secret ${proxy.name}-tls never appears.`
+        : `${cluster.name} has no cert-manager, and ${proxy.name} asks it for a Let's Encrypt certificate (ClusterIssuer "letsencrypt"): install cert-manager and create that issuer, or the TLS secret ${proxy.name}-tls never appears.`,
       at: serviceAt(proxy),
     });
   } else if (proxy.tls === 'origin-ca') {
@@ -290,6 +292,36 @@ function ingressObject(
         ...(Object.keys(annotations).length > 0 ? { annotations } : {}),
       },
       spec,
+    },
+  };
+}
+
+/** Cluster-wide, so it lives outside the per-environment kustomize overlays. */
+function clusterIssuer(graph: InfraGraph, cluster: Cluster, ingress: ProxyNode): K8sObject {
+  const controller = cluster.kubernetes.ingressController;
+  return {
+    kind: 'ClusterIssuer',
+    name: 'letsencrypt',
+    file: 'cluster-issuer.yaml',
+    at: serviceAt(ingress),
+    doc: {
+      apiVersion: 'cert-manager.io/v1',
+      kind: 'ClusterIssuer',
+      metadata: { name: 'letsencrypt' },
+      spec: {
+        acme: {
+          server: 'https://acme-v02.api.letsencrypt.org/directory',
+          email: `admin@${graph.dnsZones[0]?.domain ?? 'example.com'}`,
+          privateKeySecretRef: { name: 'letsencrypt-account-key' },
+          solvers: [
+            {
+              http01: {
+                ingress: controller === null ? {} : { ingressClassName: INGRESS_CLASS[controller] },
+              },
+            },
+          ],
+        },
+      },
     },
   };
 }
@@ -713,6 +745,25 @@ export function kubernetesFiles(graph: InfraGraph, notes: GeneratorNote[]): Gene
         });
       }
     }
+    const autoIngress = graph.nodes.find(
+      (node): node is ProxyNode =>
+        node.kind === 'proxy' &&
+        node.engine === 'ingress' &&
+        node.tls === 'auto' &&
+        clusterOf(graph, node)?.id === cluster.id,
+    );
+    const issuer = cluster.kubernetes.certManager && autoIngress !== undefined;
+    if (issuer) {
+      const { content, spans } = joinDocs([clusterIssuer(graph, cluster, autoIngress)]);
+      files.push({
+        path: `${root}/cluster/cluster-issuer.yaml`,
+        language: 'yaml',
+        content,
+        spans,
+        hostId: cluster.id,
+        environmentId: null,
+      });
+    }
     files.push({
       path: `${root}/.gitignore`,
       language: 'shell',
@@ -733,6 +784,7 @@ export function kubernetesFiles(graph: InfraGraph, notes: GeneratorNote[]): Gene
           secrets: entry.secrets.map((secret) => secret.service),
         })),
         base.objects.map((object) => ({ kind: object.kind, name: object.name })),
+        issuer,
       ),
       spans: [],
       hostId: cluster.id,

@@ -67,6 +67,7 @@ function cloneHost(
     provider: original.provider,
     region: original.region,
     size: { ...original.size },
+    diskGb: original.diskGb,
     publicIp,
     interfaces: [],
     cloudFirewall: copyFirewall(original.cloudFirewall, random),

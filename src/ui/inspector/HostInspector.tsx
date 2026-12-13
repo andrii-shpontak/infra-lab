@@ -3,6 +3,8 @@ import { useState } from 'react';
 import {
   cloudflareFirewallRules,
   HOST_PROVIDERS,
+  hostDisk,
+  UPTIME_DAYS,
   cidrContains,
   cidrsOverlap,
   nextFreeIp,
@@ -10,6 +12,7 @@ import {
   parseIpv4,
   validateHostName,
   validateInterfaceIp,
+  type DiskCategory,
   type FirewallRule,
   type Host,
   type InfraGraph,
@@ -60,6 +63,57 @@ function setPublicIp(host: Host, graph: InfraGraph, on: boolean): void {
   updateHost(host, (draft) => {
     draft.publicIp = ip;
   });
+}
+
+const DISK_CATEGORY_COLOR: Record<DiskCategory, string> = {
+  system: 'bg-slate-400',
+  images: 'bg-sky-400',
+  volumes: 'bg-violet-400',
+  logs: 'bg-amber-400',
+  backups: 'bg-emerald-400',
+};
+
+function DiskField({ host, graph }: { host: Host; graph: InfraGraph }) {
+  const disk = hostDisk(graph, host);
+  const shown = Math.min(100, disk.percent);
+  return (
+    <div className="space-y-2">
+      <Field label="Disk (GB)">
+        <NumberInput
+          label="Server disk"
+          value={host.diskGb}
+          min={1}
+          max={1048576}
+          onCommit={(diskGb) => {
+            updateHost(host, (draft) => {
+              draft.diskGb = diskGb;
+            });
+          }}
+        />
+      </Field>
+      <div
+        role="img"
+        aria-label={`Disk usage ${String(Math.round(shown))}%`}
+        className="flex h-2 overflow-hidden rounded-full bg-white/10"
+      >
+        {disk.breakdown.map((item) => (
+          <div
+            key={item.label}
+            title={`${item.label}: ${item.gb.toFixed(1)} GB`}
+            className={DISK_CATEGORY_COLOR[item.category]}
+            style={{ width: `${String((Math.min(item.gb, disk.sizeGb) / disk.sizeGb) * 100)}%` }}
+          />
+        ))}
+      </div>
+      <p
+        className={`text-xs ${disk.full ? 'text-red-300' : disk.almostFull ? 'text-amber-300' : 'text-white/45'}`}
+      >
+        {Math.min(disk.usedGb, disk.sizeGb).toFixed(1)} of {disk.sizeGb} GB in use after{' '}
+        {UPTIME_DAYS} days
+        {disk.full ? ' (full)' : ''}
+      </p>
+    </div>
+  );
 }
 
 function SettingsPane({ host }: { host: Host }) {
@@ -127,6 +181,7 @@ function SettingsPane({ host }: { host: Host }) {
           />
         </Field>
       </div>
+      {host.kind === 'server' && <DiskField host={host} graph={graph} />}
       <Field label="Public IP" help="publicIp">
         <Toggle
           label="Has a public IP"

@@ -18,7 +18,7 @@ import type { TerminalContext } from './types';
 const stamp = '2026-01-01T00:00:00.000Z';
 
 const wrap = (graph: InfraGraph, name: string): LabProject => ({
-  schemaVersion: 6,
+  schemaVersion: 7,
   id: `project-${name}`,
   name,
   createdAt: stamp,

@@ -11,10 +11,12 @@ const FIELD_ORDER: EnvField[] = [
   'performance',
   'autoscaling',
   'release',
+  'logging',
   'listen',
   'engine',
   'version',
   'volume',
+  'backup',
   'routes',
   'loadBalancing',
   'placement',
@@ -29,6 +31,8 @@ const FIELD_LABELS: Record<string, string> = {
   performance: 'Performance',
   autoscaling: 'Autoscaling',
   release: 'Release',
+  logging: 'Log rotation',
+  backup: 'Backups',
   loadBalancing: 'Load balancing',
   listen: 'Listen ports',
   engine: 'Engine',
@@ -51,11 +55,12 @@ function fieldsOf(node: InfraNode): EnvField[] {
         'performance',
         'autoscaling',
         'release',
+        'logging',
         'listen',
         'placement',
       ];
     case 'database':
-      return ['performance', 'listen', 'engine', 'version', 'volume', 'placement'];
+      return ['performance', 'listen', 'engine', 'version', 'volume', 'backup', 'placement'];
     case 'proxy':
       return ['listen', 'engine', 'routes', 'loadBalancing', 'placement'];
   }
@@ -132,7 +137,7 @@ function fieldValue(
       if (node.kind === 'app') {
         const p = node.performance;
         return same(
-          `${String(p.cpuMsPerRequest)} ms CPU · ${String(p.dbQueriesPerRequest)} ${p.dbQueriesPerRequest === 1 ? 'query' : 'queries'} · pool ${String(p.dbPoolSize)}`,
+          `${String(p.cpuMsPerRequest)} ms CPU · ${String(p.dbQueriesPerRequest)} ${p.dbQueriesPerRequest === 1 ? 'query' : 'queries'} · pool ${String(p.dbPoolSize)} · peak ${String(p.peakMemoryMb)} MB · ${String(p.logMbPerDay)} MB logs/day`,
         );
       }
       return node.kind === 'database'
@@ -150,6 +155,16 @@ function fieldValue(
       return node.kind === 'app'
         ? same(`${node.release.strategy} · ${node.release.migration}`)
         : same('');
+    case 'logging':
+      return node.kind === 'app' && node.logging !== null
+        ? same(`${String(node.logging.maxFiles)} × ${String(node.logging.maxSizeMb)} MB`)
+        : same('unbounded');
+    case 'backup':
+      return node.kind === 'database' && node.backup !== null
+        ? same(
+            `${node.backup.schedule} to ${node.backup.destination}, ${String(node.backup.retentionDays)} days`,
+          )
+        : same('none');
     case 'loadBalancing':
       return node.kind === 'proxy'
         ? same(`${node.loadBalancing.policy} · ${node.loadBalancing.healthChecks}`)

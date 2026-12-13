@@ -1,0 +1,133 @@
+name: production
+services:
+  orders:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${ORDERS_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+      DATABASE_URL: ${ORDERS_DATABASE_URL}
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+    networks:
+      - default
+  orders-backup:
+    image: prodrigestivill/postgres-backup-local:17
+    restart: unless-stopped
+    environment:
+      SCHEDULE: "@daily"
+      BACKUP_KEEP_DAYS: "7"
+      BACKUP_KEEP_WEEKS: "0"
+      BACKUP_KEEP_MONTHS: "0"
+      POSTGRES_HOST: orders
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${ORDERS_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+    volumes:
+      - orders-backups:/backups
+    depends_on:
+      - orders
+    networks:
+      - default
+  ledger:
+    image: postgres:16.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${LEDGER_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+      DATABASE_URL: ${LEDGER_DATABASE_URL}
+    volumes:
+      - ledger-data:/var/lib/postgresql/data
+    networks:
+      - default
+  ledger-backup:
+    image: prodrigestivill/postgres-backup-local:16
+    restart: unless-stopped
+    environment:
+      SCHEDULE: "@hourly"
+      BACKUP_KEEP_DAYS: "2"
+      BACKUP_KEEP_WEEKS: "0"
+      BACKUP_KEEP_MONTHS: "0"
+      BACKUP_KEEP_MINS: "2880"
+      POSTGRES_HOST: ledger
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${LEDGER_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+    volumes:
+      - /var/backups/production-ledger:/backups
+    depends_on:
+      - ledger
+    networks:
+      - default
+  archive:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${ARCHIVE_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+      DATABASE_URL: ${ARCHIVE_DATABASE_URL}
+    volumes:
+      - archive-data:/var/lib/postgresql/data
+    networks:
+      - default
+  archive-backup:
+    image: prodrigestivill/postgres-backup-local:17
+    restart: unless-stopped
+    environment:
+      SCHEDULE: "@daily"
+      BACKUP_KEEP_DAYS: "1"
+      BACKUP_KEEP_WEEKS: "0"
+      BACKUP_KEEP_MONTHS: "0"
+      POSTGRES_HOST: archive
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${ARCHIVE_POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+    volumes:
+      - archive-backups:/backups
+    depends_on:
+      - archive
+    networks:
+      - default
+  archive-offsite:
+    image: rclone/rclone:1
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - while true; do rclone copy --skip-links /backups offsite:production-archive-backups/archive && rclone delete --min-age 30d offsite:production-archive-backups/archive; sleep 86400; done
+    environment:
+      RCLONE_CONFIG_OFFSITE_TYPE: s3
+      RCLONE_CONFIG_OFFSITE_PROVIDER: ${ARCHIVE_S3_PROVIDER}
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ${ARCHIVE_S3_ACCESS_KEY_ID}
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ${ARCHIVE_S3_SECRET_ACCESS_KEY}
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: ${ARCHIVE_S3_ENDPOINT}
+      RCLONE_CONFIG_OFFSITE_REGION: eu-central-1
+    volumes:
+      - archive-backups:/backups:ro
+    depends_on:
+      - archive-backup
+    networks:
+      - default
+  cache:
+    image: redis:8
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD}
+      REDIS_URL: ${CACHE_REDIS_URL}
+    volumes:
+      - cache-data:/data
+    networks:
+      - default
+networks:
+  default: {}
+volumes:
+  archive-backups: {}
+  archive-data: {}
+  cache-data: {}
+  ledger-data: {}
+  orders-backups: {}
+  orders-data: {}

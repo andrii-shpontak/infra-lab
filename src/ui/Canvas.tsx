@@ -13,11 +13,12 @@ import { useMemo, useState } from 'react';
 import { deriveEdges, type Position } from '../engine';
 import { labStore, useActiveEnvironment, useLab } from '../store';
 import { usePathHighlight } from './analysis';
+import { startDemo } from './demo/demoStore';
 import { useMissionFit } from './missions/useMissionFit';
 import { edgeRps, edgeWidth } from './simulate/liveStats';
 import { useSim } from './simulate/simStore';
 import { ServiceNode, type ServiceFlowNode } from './ServiceNode';
-import { STATUS_COLOR, linkKey } from './tracePath';
+import { PATH_COLOR, linkKey } from './tracePath';
 
 const NODE_TYPES = { service: ServiceNode };
 type Size = { width: number; height: number };
@@ -65,7 +66,7 @@ export function Canvas({ onOpenTemplates }: { onOpenTemplates: () => void }) {
       const onPath = highlight?.links.get(
         linkKey(`service:${edge.sourceId}`, `service:${edge.targetId}`),
       );
-      const color = onPath ? STATUS_COLOR[onPath] : '#7c6bd6';
+      const color = onPath ? PATH_COLOR[onPath] : '#7c6bd6';
       const rps = stats ? edgeRps(stats, edge.sourceId, edge.targetId) : null;
       return {
         id: edge.id,
@@ -156,13 +157,14 @@ export function Canvas({ onOpenTemplates }: { onOpenTemplates: () => void }) {
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
         <Controls showInteractive={false} />
-        <MiniMap pannable zoomable />
+        <MiniMap pannable zoomable className="max-md:!hidden" />
       </ReactFlow>
       {isEmpty && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="pointer-events-auto space-y-3 rounded-xl border border-white/10 bg-[#11111a]/90 px-6 py-5 text-center">
             <p className="text-sm text-white/60">
-              Add a service from the left panel or start from a template
+              Add a service from the <span className="max-md:hidden">left panel</span>
+              <span className="md:hidden">+ button</span> or start from a template
             </p>
             <button
               type="button"
@@ -170,6 +172,13 @@ export function Canvas({ onOpenTemplates }: { onOpenTemplates: () => void }) {
               onClick={onOpenTemplates}
             >
               Browse templates
+            </button>
+            <button
+              type="button"
+              className="ml-2 rounded-md border border-white/10 px-3 py-1.5 text-sm text-white/80 hover:bg-white/5"
+              onClick={startDemo}
+            >
+              Watch 60-second demo
             </button>
           </div>
         </div>

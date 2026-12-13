@@ -148,6 +148,14 @@ function applyField(
       if (source.kind !== 'app' || target.kind !== 'app') return false;
       target.release = { ...source.release };
       return true;
+    case 'logging':
+      if (source.kind !== 'app' || target.kind !== 'app') return false;
+      target.logging = structuredClone(source.logging);
+      return true;
+    case 'backup':
+      if (source.kind !== 'database' || target.kind !== 'database') return false;
+      target.backup = structuredClone(source.backup);
+      return true;
     case 'loadBalancing':
       if (source.kind !== 'proxy' || target.kind !== 'proxy') return false;
       target.loadBalancing = { ...source.loadBalancing };

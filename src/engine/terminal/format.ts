@@ -17,6 +17,9 @@ export function hex(text: string, length: number): string {
   return result.slice(0, length);
 }
 
+/** The Linux bridge Docker creates for a network: `ip addr`, `docker network ls` and iptables all show this id. */
+export const bridgeName = (networkId: string): string => `br-${hex(networkId, 12)}`;
+
 /** Left-aligned columns separated by three spaces, like `docker ps`; the last column is not padded. */
 export function columns(rows: string[][]): string {
   const widths: number[] = [];

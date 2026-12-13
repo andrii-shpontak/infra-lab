@@ -301,8 +301,8 @@ export function ConfigView() {
   const current = currentPath === null ? undefined : byPath.get(currentPath);
 
   return (
-    <div className="flex h-full min-h-0 bg-[#0e0e16]">
-      <aside className="flex w-72 shrink-0 flex-col border-r border-white/10 bg-[#11111a]">
+    <div className="flex h-full min-h-0 bg-[#0e0e16] max-md:flex-col">
+      <aside className="flex w-72 shrink-0 flex-col border-r border-white/10 bg-[#11111a] max-md:max-h-[40%] max-md:w-full max-md:border-b max-md:border-r-0">
         <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
           <h2 className="flex flex-1 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-white/40">
             Files

@@ -1,13 +1,13 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Box, Database, Network, TriangleAlert, Zap } from 'lucide-react';
 import { useMemo } from 'react';
-import { resolveNodeVariables, type InfraNode } from '../engine';
+import { containerState, resolveNodeVariables, type InfraNode } from '../engine';
 import { useLab } from '../store';
 import { usePathHighlight } from './analysis';
 import { describeProblem } from './problems';
 import { liveBadge, TONE_BORDER, TONE_TEXT } from './simulate/liveStats';
 import { useSim } from './simulate/simStore';
-import { STATUS_RING } from './tracePath';
+import { PATH_RING } from './tracePath';
 
 export type ServiceFlowNode = Node<{ nodeId: string }, 'service'>;
 
@@ -47,16 +47,26 @@ export function ServiceNode({ id, data, selected }: NodeProps<ServiceFlowNode>) 
         : [],
     [graph, node],
   );
+  const restarting = useMemo(
+    () => (graph && node ? containerState(graph, node) : null),
+    [graph, node],
+  );
   if (!node) return null;
+  const crashLabel =
+    restarting?.status !== 'restarting'
+      ? null
+      : restarting.reason === 'disk-full'
+        ? 'ENOSPC'
+        : 'OOMKilled';
 
   return (
     <div
       className={`w-[220px] rounded-xl border bg-[#11111a] p-3 shadow-lg ${
         pathStatus
-          ? STATUS_RING[pathStatus]
+          ? PATH_RING[pathStatus]
           : selected
             ? 'border-violet-500 ring-1 ring-violet-500/60'
-            : hostDown
+            : hostDown || crashLabel !== null
               ? 'border-red-500/80'
               : badge
                 ? TONE_BORDER[badge.tone]
@@ -94,6 +104,13 @@ export function ServiceNode({ id, data, selected }: NodeProps<ServiceFlowNode>) 
       </p>
       {hostDown ? (
         <p className="mt-1 font-mono text-[11px] font-semibold text-red-400">down</p>
+      ) : crashLabel !== null ? (
+        <p
+          title={restarting?.status === 'restarting' ? restarting.title : undefined}
+          className="mt-1 font-mono text-[11px] font-semibold text-red-400"
+        >
+          restarting: {crashLabel}
+        </p>
       ) : (
         badge && (
           <p className={`mt-1 truncate font-mono text-[11px] ${TONE_TEXT[badge.tone]}`}>

@@ -1,6 +1,9 @@
 import { openDB, type DBSchema } from 'idb';
-import { parseProject, type LabProject } from '../engine';
+import { parseProject, type InfraGraph, type LabProject } from '../engine';
+import { MAX_JOURNAL, type JournalEntry, type JournalKind } from '../engine/missions/debrief';
 import type { View } from './labStore';
+import { isMobileViewport } from '../ui/useIsMobile';
+import { parseBestScores, parseDiagnosis, type DiagnosisState } from '../ui/missions/diagnosis';
 
 export interface ProjectSummary {
   id: string;
@@ -8,7 +11,8 @@ export interface ProjectSummary {
   updatedAt: string;
 }
 
-export type BottomPanelTab = 'audit' | 'trace' | 'reachability' | 'simulate' | 'terminal';
+export type BottomPanelTab =
+  'audit' | 'trace' | 'reachability' | 'simulate' | 'terminal' | 'changes' | 'cost';
 
 export interface BottomPanelState {
   open: boolean;
@@ -44,6 +48,28 @@ export interface Persistence {
   setMissionHints(projectId: string, shown: number): void;
   getMissionCollapsed(projectId: string): boolean;
   setMissionCollapsed(projectId: string, collapsed: boolean): void;
+  /** Epoch milliseconds; `null` for a project that is not an incident. */
+  getIncidentStarted(projectId: string): number | null;
+  setIncidentStarted(projectId: string, at: number): void;
+  /** Epoch milliseconds; `null` until the mission was first completed. */
+  getMissionCompletedAt(projectId: string): number | null;
+  setMissionCompletedAt(projectId: string, at: number): void;
+  getDiagnosis(projectId: string, defaultEnabled: boolean): DiagnosisState;
+  setDiagnosis(projectId: string, state: DiagnosisState): void;
+  getBestScores(): Record<string, number>;
+  setBestScores(scores: Record<string, number>): void;
+  getJournal(projectId: string): readonly JournalEntry[];
+  setJournal(projectId: string, journal: readonly JournalEntry[]): void;
+  getMissionStart(projectId: string): MissionStart | null;
+  setMissionStart(projectId: string, start: MissionStart): void;
+  pruneMissionRecords(projectIds: readonly string[]): void;
+}
+
+/** The mission as it was built, for the debrief; `null` when it began before this was recorded. */
+export interface MissionStart {
+  /** Epoch milliseconds. */
+  at: number;
+  graph: InfraGraph;
 }
 
 interface InfraLabDb extends DBSchema {
@@ -62,6 +88,31 @@ const missionHintsKey = (projectId: string): string => `infra-lab:mission-hints:
 const missionCollapsedKey = (projectId: string): string =>
   `infra-lab:mission-collapsed:${projectId}`;
 
+const incidentStartedKey = (projectId: string): string => `infra-lab:incident-started:${projectId}`;
+const missionCompletedKey = (projectId: string): string =>
+  `infra-lab:mission-completed:${projectId}`;
+
+const diagnosisKey = (projectId: string): string => `infra-lab:diagnosis:${projectId}`;
+const JOURNAL_PREFIX = 'infra-lab:mission-journal:';
+const MISSION_START_PREFIX = 'infra-lab:mission-start:';
+const journalKey = (projectId: string): string => `${JOURNAL_PREFIX}${projectId}`;
+const missionStartKey = (projectId: string): string => `${MISSION_START_PREFIX}${projectId}`;
+const BEST_SCORES_KEY = 'infra-lab:best-scores';
+
+function readTime(key: string): number | null {
+  const stored = Number(localStorage.getItem(key));
+  return Number.isFinite(stored) && stored > 0 ? stored : null;
+}
+
+/** Debrief data is the only thing a full storage may cost; it must never break the app. */
+function writeBestEffort(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    return;
+  }
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
@@ -72,6 +123,32 @@ function readJson(key: string): unknown {
   } catch {
     return null;
   }
+}
+
+const JOURNAL_KINDS: readonly JournalKind[] = ['command', 'trace', 'hint', 'goal', 'simulation'];
+
+function parseJournal(stored: unknown): JournalEntry[] {
+  if (!Array.isArray(stored)) return [];
+  const entries: JournalEntry[] = [];
+  const items: unknown[] = stored;
+  for (const item of items) {
+    if (
+      !isRecord(item) ||
+      typeof item.at !== 'number' ||
+      typeof item.text !== 'string' ||
+      typeof item.ok !== 'boolean'
+    ) {
+      continue;
+    }
+    const kind = JOURNAL_KINDS.find((candidate) => candidate === item.kind);
+    if (kind === undefined) continue;
+    entries.push(
+      typeof item.firstLine === 'string'
+        ? { at: item.at, kind, text: item.text, ok: item.ok, firstLine: item.firstLine }
+        : { at: item.at, kind, text: item.text, ok: item.ok },
+    );
+  }
+  return entries.slice(-MAX_JOURNAL);
 }
 
 const dbPromise = () =>
@@ -113,6 +190,8 @@ export const browserPersistence: Persistence = {
   async deleteProject(id) {
     const db = await dbPromise();
     await db.delete('projects', id);
+    localStorage.removeItem(journalKey(id));
+    localStorage.removeItem(missionStartKey(id));
   },
   getLastProjectId: () => localStorage.getItem(LAST_PROJECT_KEY),
   setLastProjectId(id) {
@@ -133,10 +212,13 @@ export const browserPersistence: Persistence = {
       (stored.tab === 'trace' ||
         stored.tab === 'reachability' ||
         stored.tab === 'simulate' ||
-        stored.tab === 'terminal')
+        stored.tab === 'terminal' ||
+        stored.tab === 'changes' ||
+        stored.tab === 'cost')
         ? stored.tab
         : 'audit';
-    return { open: isRecord(stored) && stored.open === true, tab };
+    // A full-screen panel at load would hide the canvas the user came back to.
+    return { open: isRecord(stored) && stored.open === true && !isMobileViewport(), tab };
   },
   setBottomPanel(state) {
     localStorage.setItem(BOTTOM_PANEL_KEY, JSON.stringify(state));
@@ -177,5 +259,56 @@ export const browserPersistence: Persistence = {
   getMissionCollapsed: (projectId) => localStorage.getItem(missionCollapsedKey(projectId)) === '1',
   setMissionCollapsed(projectId, collapsed) {
     localStorage.setItem(missionCollapsedKey(projectId), collapsed ? '1' : '0');
+  },
+  getIncidentStarted: (projectId) => readTime(incidentStartedKey(projectId)),
+  setIncidentStarted(projectId, at) {
+    localStorage.setItem(incidentStartedKey(projectId), String(at));
+  },
+  getMissionCompletedAt: (projectId) => readTime(missionCompletedKey(projectId)),
+  setMissionCompletedAt(projectId, at) {
+    writeBestEffort(missionCompletedKey(projectId), String(at));
+  },
+  getDiagnosis: (projectId, defaultEnabled) =>
+    parseDiagnosis(readJson(diagnosisKey(projectId)), defaultEnabled),
+  setDiagnosis(projectId, state) {
+    localStorage.setItem(diagnosisKey(projectId), JSON.stringify(state));
+  },
+  getBestScores: () => parseBestScores(readJson(BEST_SCORES_KEY)),
+  setBestScores(scores) {
+    localStorage.setItem(BEST_SCORES_KEY, JSON.stringify(scores));
+  },
+  getJournal: (projectId) => parseJournal(readJson(journalKey(projectId))),
+  setJournal(projectId, journal) {
+    writeBestEffort(journalKey(projectId), JSON.stringify(journal));
+  },
+  getMissionStart(projectId) {
+    const stored = readJson(missionStartKey(projectId));
+    if (!isRecord(stored) || typeof stored.at !== 'number') return null;
+    const parsed = parseProject(stored.project);
+    return parsed.ok ? { at: stored.at, graph: parsed.project.graph } : null;
+  },
+  setMissionStart(projectId, { at, graph }) {
+    const project: LabProject = {
+      schemaVersion: 7,
+      id: projectId,
+      name: '',
+      createdAt: '',
+      updatedAt: '',
+      graph,
+      layout: {},
+    };
+    writeBestEffort(missionStartKey(projectId), JSON.stringify({ at, project }));
+  },
+  pruneMissionRecords(projectIds) {
+    const known = new Set(projectIds);
+    const stale: string[] = [];
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      const prefix = [JOURNAL_PREFIX, MISSION_START_PREFIX].find((p) => key?.startsWith(p));
+      if (key !== null && prefix !== undefined && !known.has(key.slice(prefix.length))) {
+        stale.push(key);
+      }
+    }
+    for (const key of stale) localStorage.removeItem(key);
   },
 };

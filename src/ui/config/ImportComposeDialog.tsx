@@ -1,11 +1,54 @@
 import { useMemo, useRef, useState } from 'react';
-import type { HostId } from '../../engine';
+import type { HostId, InfraGraph } from '../../engine';
 import { labStore, useActiveEnvironment, useLab } from '../../store';
 import { buttonClass, primaryClass, Shell } from '../dialogs';
 import { Field, inputClass, Select } from '../fields';
-import { previewImport } from './composePreview';
+import { previewImport, previewProxyImport, type ImportPreview } from './composePreview';
 
 const DESIGN_ONLY = '';
+
+type Format = 'compose' | 'caddy' | 'nginx';
+
+const FORMATS: Record<
+  Format,
+  { label: string; field: string; placeholder: string; accept: string; unit: string }
+> = {
+  compose: {
+    label: 'docker-compose.yml',
+    field: 'Compose file',
+    placeholder: 'Paste the contents of docker-compose.yml',
+    accept: '.yml,.yaml,text/yaml',
+    unit: 'service',
+  },
+  caddy: {
+    label: 'Caddyfile',
+    field: 'Caddyfile',
+    placeholder:
+      'example.com {\n\thandle /api/* {\n\t\treverse_proxy api:3000\n\t}\n\treverse_proxy web:80\n}',
+    accept: '',
+    unit: 'node',
+  },
+  nginx: {
+    label: 'nginx.conf',
+    field: 'nginx.conf',
+    placeholder:
+      'server {\n\tlisten 80;\n\tserver_name example.com;\n\tlocation /api {\n\t\tproxy_pass http://api:3000;\n\t}\n\tlocation / {\n\t\tproxy_pass http://web:80;\n\t}\n}',
+    accept: '.conf,text/plain',
+    unit: 'node',
+  },
+};
+
+function previewFor(
+  graph: InfraGraph,
+  environmentId: string,
+  format: Format,
+  text: string,
+  hostId: HostId | null,
+): ImportPreview {
+  return format === 'compose'
+    ? previewImport(graph, text, environmentId, hostId)
+    : previewProxyImport(graph, text, format, environmentId, hostId);
+}
 
 export function ImportComposeDialog({
   open,
@@ -16,6 +59,7 @@ export function ImportComposeDialog({
 }) {
   const graph = useLab((s) => s.project?.graph);
   const environment = useActiveEnvironment();
+  const [format, setFormat] = useState<Format>('compose');
   const [text, setText] = useState('');
   const [hostId, setHostId] = useState<HostId>(DESIGN_ONLY);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -24,15 +68,17 @@ export function ImportComposeDialog({
   const preview = useMemo(
     () =>
       graph && environment && text.trim() !== ''
-        ? previewImport(graph, text, environment.id, hostId === DESIGN_ONLY ? null : hostId)
+        ? previewFor(graph, environment.id, format, text, hostId === DESIGN_ONLY ? null : hostId)
         : null,
-    [graph, environment, text, hostId],
+    [graph, environment, format, text, hostId],
   );
+  const spec = FORMATS[format];
   const count = preview && 'services' in preview ? preview.services.length : 0;
   const error = submitError ?? (preview && 'error' in preview ? preview.error : null);
 
   const reset = (): void => {
     setText('');
+    setFormat('compose');
     setHostId(DESIGN_ONLY);
     setSubmitError(null);
   };
@@ -44,26 +90,43 @@ export function ImportComposeDialog({
         if (next) reset();
         onOpenChange(next);
       }}
-      title="Import docker-compose.yml"
-      description={`The services are added to ${environment?.name ?? 'the active environment'}. You can undo the import.`}
+      title={`Import ${spec.label}`}
+      description={`${format === 'compose' ? 'The services are' : 'The proxy is'} added to ${environment?.name ?? 'the active environment'}. You can undo the import.`}
     >
       <form
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          const failure = labStore
-            .getState()
-            .importCompose(text, hostId === DESIGN_ONLY ? null : hostId);
+          const target = hostId === DESIGN_ONLY ? null : hostId;
+          const actions = labStore.getState();
+          const failure =
+            format === 'compose'
+              ? actions.importCompose(text, target)
+              : actions.importProxyConfig(format, text, target);
           if (failure === null) onOpenChange(false);
           else setSubmitError(failure);
         }}
       >
-        <Field label="Compose file" help="composeImport">
+        <Field label="Format">
+          <Select
+            label="Format"
+            value={format}
+            options={(Object.keys(FORMATS) as Format[]).map((value) => ({
+              value,
+              label: FORMATS[value].label,
+            }))}
+            onChange={(next) => {
+              setFormat(next);
+              setSubmitError(null);
+            }}
+          />
+        </Field>
+        <Field label={spec.field} help={format === 'compose' ? 'composeImport' : 'proxyImport'}>
           <textarea
-            aria-label="Compose file"
+            aria-label={spec.field}
             rows={9}
             spellCheck={false}
-            placeholder="Paste the contents of docker-compose.yml"
+            placeholder={spec.placeholder}
             className={`${inputClass} resize-y font-mono text-xs`}
             value={text}
             onChange={(event) => {
@@ -83,9 +146,9 @@ export function ImportComposeDialog({
           <input
             ref={fileInput}
             type="file"
-            accept=".yml,.yaml,text/yaml"
+            accept={spec.accept}
             className="hidden"
-            aria-label="Compose file to import"
+            aria-label={`${spec.field} to import`}
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = '';
@@ -153,7 +216,7 @@ export function ImportComposeDialog({
           <button type="submit" className={primaryClass} disabled={count === 0}>
             {count === 0
               ? 'Import'
-              : `Import ${String(count)} ${count === 1 ? 'service' : 'services'}`}
+              : `Import ${String(count)} ${count === 1 ? spec.unit : `${spec.unit}s`}`}
           </button>
         </div>
       </form>

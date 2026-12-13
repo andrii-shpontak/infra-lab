@@ -1,79 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createCounterRandom } from '../engine/counterRandom';
 import { graphOf } from '../engine/testing';
-import { deriveEdges, diffEnvironments, type LabProject, type TraceRequest } from '../engine';
-import { createLabStore, HISTORY_LIMIT, type LabStore, type View } from './labStore';
-import type { BottomPanelState, Persistence } from './persistence';
-
-function fakePersistence(): Persistence {
-  const saved = new Map<string, LabProject>();
-  let last: string | null = null;
-  let view: View = 'services';
-  let bottomPanel: BottomPanelState = { open: false, tab: 'audit' };
-  let auditDisabled: string[] = [];
-  let laptopIp = '192.0.2.10';
-  const environments = new Map<string, string>();
-  const missions = new Map<string, string>();
-  const hints = new Map<string, number>();
-  const collapsed = new Map<string, boolean>();
-  let completed: string[] = [];
-  return {
-    listProjects: () =>
-      Promise.resolve(
-        [...saved.values()].map(({ id, name, updatedAt }) => ({ id, name, updatedAt })),
-      ),
-    hasProject: (id) => Promise.resolve(saved.has(id)),
-    loadProject: (id) => Promise.resolve(saved.get(id) ?? null),
-    saveProject(project) {
-      saved.set(project.id, project);
-      return Promise.resolve();
-    },
-    deleteProject(id) {
-      saved.delete(id);
-      return Promise.resolve();
-    },
-    getLastProjectId: () => last,
-    setLastProjectId(id) {
-      last = id;
-    },
-    getView: () => view,
-    setView(next) {
-      view = next;
-    },
-    getBottomPanel: () => bottomPanel,
-    setBottomPanel(next) {
-      bottomPanel = next;
-    },
-    getAuditDisabled: () => auditDisabled,
-    setAuditDisabled(next) {
-      auditDisabled = next;
-    },
-    getLaptopIp: () => laptopIp,
-    setLaptopIp(next) {
-      laptopIp = next;
-    },
-    getEnvironmentId: (projectId) => environments.get(projectId) ?? null,
-    setEnvironmentId(projectId, environmentId) {
-      environments.set(projectId, environmentId);
-    },
-    getMissionId: (projectId) => missions.get(projectId) ?? null,
-    setMissionId(projectId, missionId) {
-      missions.set(projectId, missionId);
-    },
-    getCompletedMissions: () => completed,
-    setCompletedMissions(ids) {
-      completed = ids;
-    },
-    getMissionHints: (projectId) => hints.get(projectId) ?? 0,
-    setMissionHints(projectId, shown) {
-      hints.set(projectId, shown);
-    },
-    getMissionCollapsed: (projectId) => collapsed.get(projectId) ?? false,
-    setMissionCollapsed(projectId, value) {
-      collapsed.set(projectId, value);
-    },
-  };
-}
+import { deriveEdges, diffEnvironments, type TraceRequest } from '../engine';
+import { createLabStore, HISTORY_LIMIT, type LabStore } from './labStore';
+import type { Persistence } from './persistence';
+import { fakePersistence } from './testPersistence';
 
 function setup(
   templateId: 'blank' | 'node-postgres' | 'fullstack' | 'multi-cloud' = 'blank',
@@ -616,11 +547,243 @@ describe('missions', () => {
     expect(store.getState().hintsShown).toBe(4);
   });
 
+  it('keeps a journal and the starting graph for the mission project', () => {
+    const { store, persistence } = missionStore();
+    store.getState().recordJournal({ kind: 'command', text: 'ignored', ok: true });
+    expect(store.getState().journal).toEqual([]);
+    store.getState().startMission('first-deploy');
+    const project = store.getState().project;
+    if (!project) throw new Error('project expected');
+    expect(store.getState().missionStart?.graph).toEqual(project.graph);
+    store.getState().revealHint();
+    store.getState().recordJournal({ kind: 'command', text: 'laptop$ ls', ok: false });
+    expect(store.getState().journal.map((e) => e.kind)).toEqual(['hint', 'command']);
+    expect(persistence.getJournal(project.id)).toHaveLength(2);
+    store.getState().startMission('localhost-trap');
+    expect(store.getState().journal).toEqual([]);
+    store.getState().loadProject(project);
+    expect(store.getState().journal).toHaveLength(2);
+    expect(store.getState().missionStart?.graph).toEqual(project.graph);
+  });
+
+  it('fixes the completion time of any mission once', () => {
+    const { store, persistence } = missionStore();
+    store.getState().startMission('first-deploy');
+    const project = store.getState().project;
+    if (!project) throw new Error('project expected');
+    expect(store.getState().missionCompletedAt).toBeNull();
+    store.getState().recordMissionCompleted();
+    const completed = store.getState().missionCompletedAt;
+    expect(completed).not.toBeNull();
+    store.getState().recordMissionCompleted();
+    expect(store.getState().missionCompletedAt).toBe(completed);
+    expect(persistence.getMissionCompletedAt(project.id)).toBe(completed);
+    store.getState().newProject('blank');
+    store.getState().recordMissionCompleted();
+    expect(store.getState().missionCompletedAt).toBeNull();
+  });
+
+  it('drops the debrief records with the project and prunes orphans on init', async () => {
+    const { store, persistence } = missionStore();
+    store.getState().startMission('first-deploy');
+    const project = store.getState().project;
+    if (!project) throw new Error('project expected');
+    await persistence.saveProject(project);
+    persistence.setJournal('orphan', []);
+    persistence.setMissionStart('orphan', { at: 1, graph: project.graph });
+    await store.getState().init();
+    expect(persistence.getMissionStart('orphan')).toBeNull();
+    expect(persistence.getMissionStart(project.id)).not.toBeNull();
+    await store.getState().deleteProject(project.id);
+    expect(persistence.getMissionStart(project.id)).toBeNull();
+    expect(persistence.getJournal(project.id)).toEqual([]);
+  });
+
+  it('journals a trace with its outcome and skips unparsable requests', () => {
+    const { store } = missionStore();
+    store.getState().startMission('first-deploy');
+    store.getState().setTrace({ source: { kind: 'internet' }, target: 'http://203.0.113.2:3000' });
+    store.getState().setTrace({ source: { kind: 'internet' }, target: '' });
+    const entries = store.getState().journal;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ kind: 'trace', ok: false });
+  });
+
   it('records a completion once and persists it', () => {
     const { store, persistence } = missionStore();
     expect(store.getState().recordMissionComplete('first-deploy')).toBe(true);
     expect(store.getState().recordMissionComplete('first-deploy')).toBe(false);
     expect(store.getState().completedMissions).toEqual(['first-deploy']);
     expect(persistence.getCompletedMissions()).toEqual(['first-deploy']);
+  });
+});
+
+describe('changes base', () => {
+  const baseStore = (): LabStore =>
+    createLabStore({
+      random: createCounterRandom(),
+      persistence: fakePersistence(),
+      now: () => new Date(2026, 0, 1, 9, 5),
+    });
+
+  it('is the opened project, labelled by how it was opened', () => {
+    const store = baseStore();
+    expect(store.getState().changesBase).toBeNull();
+    store.getState().newProject('blank');
+    expect(store.getState().changesBase).toMatchObject({ label: 'opened' });
+    store.getState().startMission('first-deploy');
+    expect(store.getState().changesBase?.label).toBe('mission start');
+    expect(store.getState().changesBase?.project).toBe(store.getState().project);
+  });
+
+  it('keeps the old project while editing and moves on reset', () => {
+    const store = baseStore();
+    store.getState().newProject('blank');
+    const opened = store.getState().project;
+    store.getState().addNode({ kind: 'app' }, { x: 0, y: 0 });
+    expect(store.getState().project).not.toBe(opened);
+    expect(store.getState().changesBase?.project).toBe(opened);
+    store.getState().resetChangesBase();
+    expect(store.getState().changesBase).toEqual({
+      project: store.getState().project,
+      label: 'baseline set at 09:05',
+    });
+  });
+});
+
+describe('incidents', () => {
+  const incidentStore = (): { store: LabStore; persistence: Persistence } => {
+    const persistence = fakePersistence();
+    let tick = 0;
+    const store = createLabStore({
+      random: createCounterRandom(),
+      persistence,
+      now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, (tick += 10))),
+    });
+    return { store, persistence };
+  };
+
+  it('starts an incident from its id and records when it started', () => {
+    const { store, persistence } = incidentStore();
+    store.getState().startMission('incident:k3x9a-2');
+    const state = store.getState();
+    expect(state.missionId).toBe('incident:k3x9a-2');
+    expect(state.project?.name).toBe('Incident k3x9a-2');
+    expect(state.incidentStartedAt).not.toBeNull();
+    expect(state.project && persistence.getIncidentStarted(state.project.id)).toBe(
+      state.incidentStartedAt,
+    );
+    expect(state.missionCompletedAt).toBeNull();
+  });
+
+  it('ignores an invalid incident id', () => {
+    const { store } = incidentStore();
+    store.getState().startMission('incident:nope');
+    expect(store.getState().project).toBeNull();
+  });
+
+  it('fixes the solve time once and restores both times when the project reopens', () => {
+    const { store } = incidentStore();
+    store.getState().startMission('incident:k3x9a-2');
+    const incident = store.getState().project;
+    if (!incident) throw new Error('project expected');
+    const started = store.getState().incidentStartedAt;
+    store.getState().recordMissionCompleted();
+    const solved = store.getState().missionCompletedAt;
+    expect(solved).toBeGreaterThan(started ?? 0);
+    store.getState().recordMissionCompleted();
+    expect(store.getState().missionCompletedAt).toBe(solved);
+
+    store.getState().newProject('blank');
+    expect(store.getState().incidentStartedAt).toBeNull();
+    store.getState().loadProject(incident);
+    expect(store.getState().incidentStartedAt).toBe(started);
+    expect(store.getState().missionCompletedAt).toBe(solved);
+  });
+
+  it('does not count an incident as a completed mission', () => {
+    const { store } = incidentStore();
+    store.getState().startMission('incident:k3x9a-1');
+    expect(store.getState().completedMissions).toEqual([]);
+  });
+});
+
+describe('diagnose first', () => {
+  const diagnoseStore = (): { store: LabStore; persistence: Persistence } => {
+    const persistence = fakePersistence();
+    const store = createLabStore({
+      random: createCounterRandom(),
+      persistence,
+      now: () => new Date(Date.UTC(2026, 0, 1)),
+    });
+    return { store, persistence };
+  };
+
+  it('is on for incidents and off for missions', () => {
+    const { store } = diagnoseStore();
+    store.getState().startMission('first-deploy');
+    expect(store.getState().diagnosis.enabled).toBe(false);
+    store.getState().startMission('incident:k3x9a-2');
+    expect(store.getState().diagnosis.enabled).toBe(true);
+    store.getState().newProject('blank');
+    expect(store.getState().diagnosis.enabled).toBe(false);
+  });
+
+  it('tracks guesses, the audit and the toggle per project and restores them', () => {
+    const { store, persistence } = diagnoseStore();
+    store.getState().startMission('incident:k3x9a-2');
+    const incident = store.getState().project;
+    if (!incident) throw new Error('project expected');
+    store.getState().guessLayer('k', 'passes');
+    store.getState().guessLayer('j', 'correct');
+    store.getState().showAudit();
+    expect(store.getState().diagnosis).toMatchObject({
+      wrong: 1,
+      auditShown: true,
+      diagnosed: ['j'],
+      attempts: { k: 1 },
+    });
+    expect(persistence.getDiagnosis(incident.id, false)).toEqual(store.getState().diagnosis);
+    store.getState().setDiagnoseEnabled(false);
+    store.getState().startMission('first-deploy');
+    expect(store.getState().diagnosis.wrong).toBe(0);
+    store.getState().loadProject(incident);
+    expect(store.getState().diagnosis).toMatchObject({ enabled: false, wrong: 1 });
+  });
+
+  it('ignores diagnosis changes when nothing is open', () => {
+    const { store } = diagnoseStore();
+    store.getState().newProject('blank');
+    store.getState().guessLayer('k', 'passes');
+    store.getState().showAudit();
+    expect(store.getState().diagnosis.wrong).toBe(0);
+    expect(store.getState().diagnosis.auditShown).toBe(false);
+  });
+
+  it('keeps the best score only when diagnose first is on', () => {
+    const { store, persistence } = diagnoseStore();
+    store.getState().startMission('first-deploy');
+    store.getState().recordBestScore();
+    expect(store.getState().bestScores).toEqual({});
+    store.getState().setDiagnoseEnabled(true);
+    store.getState().guessLayer('k', 'unreached');
+    store.getState().revealHint();
+    store.getState().recordBestScore();
+    expect(store.getState().bestScores).toEqual({ 'first-deploy': 75 });
+    expect(persistence.getBestScores()).toEqual({ 'first-deploy': 75 });
+  });
+
+  it('shows a toast with an action', () => {
+    const { store } = diagnoseStore();
+    let ran = false;
+    store.getState().showToast('info', 'Goal done', {
+      label: 'See file changes',
+      run: () => {
+        ran = true;
+      },
+    });
+    store.getState().toast?.action?.run();
+    expect(ran).toBe(true);
+    expect(store.getState().toast?.action?.label).toBe('See file changes');
   });
 });

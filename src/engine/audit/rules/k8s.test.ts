@@ -12,11 +12,13 @@ import {
   proxy,
   STAGING_ID,
 } from '../../testing';
+import { acmeCannotValidate } from './acme-cannot-validate';
 import { databaseNoVolume } from './database-no-volume';
 import { databaseExposed } from './database-exposed';
 import { k8sDbNoPvc } from './k8s-db-no-pvc';
 import { k8sHpaNoMetrics, k8sHpaNoRequests } from './k8s-hpa';
 import { k8sIngressNoController } from './k8s-ingress-no-controller';
+import { k8sNoCertManager } from './k8s-no-cert-manager';
 import { k8sNoNetworkPolicy } from './k8s-no-network-policy';
 import { k8sPolicyIgnored } from './k8s-policy-ignored';
 import { k8sSingleReplicaProd } from './k8s-single-replica-prod';
@@ -105,6 +107,45 @@ describe('k8s-ingress-no-controller', () => {
     expect(findingsOf(k8sIngressNoController, lab.graph)).toMatchObject([{ severity: 'error' }]);
     lab.settings.ingressController = 'traefik';
     expect(findingsOf(k8sIngressNoController, lab.graph)).toEqual([]);
+  });
+});
+
+describe('k8s-no-cert-manager', () => {
+  it('is an error for an automatic-TLS Ingress on a cluster without cert-manager', () => {
+    const lab = new K8sLab({ ingressController: 'ingress-nginx', certManager: false });
+    const api = lab.place(app('api'));
+    const ingress = lab.place(proxy('ing', [{ host: 'app.example.com', target: api }], 'ingress'));
+    ingress.tls = 'auto';
+    expect(findingsOf(k8sNoCertManager, lab.graph)).toMatchObject([{ severity: 'error' }]);
+    ingress.tls = 'origin-ca';
+    expect(findingsOf(k8sNoCertManager, lab.graph)).toEqual([]);
+    ingress.tls = 'auto';
+    lab.settings.certManager = true;
+    expect(findingsOf(k8sNoCertManager, lab.graph)).toEqual([]);
+  });
+});
+
+describe('acme-cannot-validate on an Ingress', () => {
+  const lab = (withDns: boolean) => {
+    const k8s = new K8sLab({ ingressController: 'traefik' });
+    const api = k8s.place(app('api'));
+    const ingress = k8s.place(proxy('ing', [{ host: 'app.example.com', target: api }], 'ingress'));
+    ingress.tls = 'auto';
+    if (withDns) k8s.dns('app', k8s.cluster.publicIp ?? '');
+    return k8s;
+  };
+
+  it('reports the cert-manager self-check error when the name has no DNS record', () => {
+    expect(findingsOf(acmeCannotValidate, lab(false).graph)).toMatchObject([
+      {
+        severity: 'error',
+        message: expect.stringContaining('failed to perform self check') as string,
+      },
+    ]);
+  });
+
+  it('is quiet once the name reaches the Ingress', () => {
+    expect(findingsOf(acmeCannotValidate, lab(true).graph)).toEqual([]);
   });
 });
 

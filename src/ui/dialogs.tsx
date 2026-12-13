@@ -5,6 +5,7 @@ import { PROJECT_TEMPLATES } from '../content/templates';
 import { labStore, useLab } from '../store';
 import type { ProjectSummary } from '../store/persistence';
 import { inputClass } from './fields';
+import { startDemo } from './demo/demoStore';
 import { MissionList } from './missions/MissionList';
 
 export function Shell({
@@ -14,6 +15,7 @@ export function Shell({
   description,
   dismissable = true,
   focusDialog = false,
+  fullScreenOnMobile = false,
   children,
 }: {
   open: boolean;
@@ -23,6 +25,8 @@ export function Shell({
   dismissable?: boolean;
   /** Focus the dialog itself, not its first tabbable element: a help tooltip there would open on mount and cover the buttons. */
   focusDialog?: boolean;
+  /** For long reading dialogs: a phone gets the whole screen instead of a small centred box. */
+  fullScreenOnMobile?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -44,7 +48,11 @@ export function Shell({
           onInteractOutside={(event) => {
             if (!dismissable) event.preventDefault();
           }}
-          className="fixed left-1/2 top-1/2 z-50 w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 max-h-[90vh] space-y-4 overflow-y-auto rounded-xl border border-white/10 bg-[#11111a] p-5 shadow-2xl"
+          className={`fixed left-1/2 top-1/2 z-50 w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 max-h-[90vh] space-y-4 overflow-y-auto rounded-xl border border-white/10 bg-[#11111a] p-5 shadow-2xl ${
+            fullScreenOnMobile
+              ? 'max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:w-screen max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0'
+              : ''
+          }`}
         >
           <div className="space-y-1">
             <Dialog.Title className="text-base font-semibold">{title}</Dialog.Title>
@@ -58,9 +66,9 @@ export function Shell({
 }
 
 export const buttonClass =
-  'rounded-md border border-white/10 px-3 py-1.5 text-sm text-white/80 hover:bg-white/5';
+  'rounded-md border border-white/10 px-3 py-1.5 text-sm text-white/80 hover:bg-white/5 max-md:min-h-10';
 export const primaryClass =
-  'rounded-md bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-500';
+  'rounded-md bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-500 max-md:min-h-10';
 
 export function TemplateDialog({
   open,
@@ -97,6 +105,19 @@ export function TemplateDialog({
           </p>
         </button>
       )}
+      <button
+        type="button"
+        className="w-full rounded-lg border border-violet-400/40 p-3 text-left hover:bg-violet-500/10"
+        onClick={() => {
+          onOpenChange(false);
+          startDemo();
+        }}
+      >
+        <p className="text-sm font-medium text-white">Watch 60-second demo</p>
+        <p className="text-xs text-white/50">
+          Design, trace, break and fix a stack, no clicking needed.
+        </p>
+      </button>
       {forced && (
         <p className="text-xs font-semibold uppercase tracking-wide text-white/50">
           Or start from a template

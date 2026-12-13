@@ -378,6 +378,98 @@ describe('kubectl', () => {
     expect(text).toContain('NamespaceSelector: kubernetes.io/metadata.name=ingress-nginx');
   });
 
+  describe('cert-manager resources', () => {
+    function certLab(certManager: boolean, dnsPointsHere: boolean, controller = true) {
+      const { project, host } = kubernetesLab();
+      const edge = edgeOf(project);
+      edge.tls = 'auto';
+      if (host.kubernetes === null) throw new Error('cluster expected');
+      host.kubernetes.certManager = certManager;
+      if (!controller) host.kubernetes.ingressController = null;
+      if (dnsPointsHere) {
+        project.graph.dnsZones.push({
+          id: 'zone',
+          domain: 'example.com',
+          provider: 'route53',
+          cloudflare: null,
+          records: [
+            {
+              id: 'r',
+              name: 'api',
+              type: 'A',
+              value: host.publicIp ?? '',
+              ttl: 300,
+              proxied: false,
+            },
+          ],
+        });
+      }
+      return onHost(project, host);
+    }
+
+    it('says the API has no such type until cert-manager is installed', () => {
+      const ctx = certLab(false, false);
+      for (const command of [
+        'kubectl get clusterissuer',
+        'kubectl get certificates -n production',
+        'kubectl get challenges -n production',
+        'kubectl describe certificate edge-tls -n production',
+      ]) {
+        const result = run(ctx, command);
+        expect(failed(result)).toBeDefined();
+        expect(result.output).toMatch(/^error: the server doesn't have a resource type "\w+"/);
+      }
+    });
+
+    it('lists the ClusterIssuer, and the Certificate as ready when validation passes', () => {
+      const ctx = certLab(true, true);
+      expect(run(ctx, 'kubectl get clusterissuer').output).toMatch(
+        /^NAME\s+READY\s+AGE\nletsencrypt\s+True\s+2d$/,
+      );
+      expect(run(ctx, 'kubectl get certificate -n production').output).toMatch(
+        /^NAME\s+READY\s+SECRET\s+AGE\nedge-tls\s+True\s+edge-tls\s+2d$/,
+      );
+      const described = run(ctx, 'kubectl describe certificate edge-tls -n production').output;
+      expect(described).toContain('Kind:         Certificate');
+      expect(described).toContain('Status:   True');
+      expect(run(ctx, 'kubectl get challenges -n production').failure).not.toBeNull();
+    });
+
+    it('shows a False certificate, a pending challenge and the reason when DNS is missing', () => {
+      const ctx = certLab(true, false);
+      expect(run(ctx, 'kubectl get certs -n production').output).toMatch(
+        /edge-tls\s+False\s+edge-tls/,
+      );
+      expect(run(ctx, 'kubectl get challenges -n production').output).toMatch(
+        /^NAME\s+STATE\s+DOMAIN\s+AGE\nedge-tls-1-\w+-\w+\s+pending\s+api\.example\.com\s+2d$/,
+      );
+      const described = run(ctx, 'kubectl describe certificate -n production').output;
+      expect(described).toContain('Status:   False');
+      expect(described).toContain('Waiting for HTTP-01 challenge propagation');
+      expect(described).toContain('no such host');
+    });
+
+    it('keeps the Certificate False when the cluster has no ingress controller', () => {
+      const ctx = certLab(true, true, false);
+      expect(run(ctx, 'kubectl get certs -n production').output).toMatch(
+        /edge-tls\s+False\s+edge-tls/,
+      );
+      const described = run(ctx, 'kubectl describe certificate -n production').output;
+      expect(described).toContain('Status:   False');
+      expect(described).toContain('connection refused');
+    });
+
+    it('prefixes names when several types are listed and rejects an unknown certificate', () => {
+      const ctx = certLab(true, true);
+      expect(run(ctx, 'kubectl get certificate,ingress -n production').output).toContain(
+        'certificate.cert-manager.io/edge-tls',
+      );
+      expect(run(ctx, 'kubectl describe certificate nope -n production').output).toContain(
+        'certificates.cert-manager.io "nope" not found',
+      );
+    });
+  });
+
   it('docker is not on a cluster and kubectl is not on a server', () => {
     const k8s = kubernetesLab();
     const docker = run(onHost(k8s.project, k8s.host), 'docker ps');

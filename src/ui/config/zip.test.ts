@@ -29,7 +29,7 @@ describe('zipEntries', () => {
     expect(new TextDecoder().decode(unzipped['my-lab/README.md'])).toBe(readme.content);
   });
 
-  it('marks only the firewall scripts executable', () => {
+  it('marks only the shell scripts executable', () => {
     const executable = [...modes].filter(([, mode]) => (mode & 0o111) !== 0).map(([name]) => name);
     expect(executable.length).toBeGreaterThan(0);
     expect(

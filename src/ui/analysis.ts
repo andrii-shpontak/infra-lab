@@ -11,7 +11,8 @@ import {
   type TraceResult,
 } from '../engine';
 import { useActiveEnvironment, useLab } from '../store';
-import { pathHighlight, type PathHighlight } from './tracePath';
+import { failureKey, isDiagnosed, isRevealed } from './missions/diagnosis';
+import { neutralHighlight, pathHighlight, type PathHighlight } from './tracePath';
 
 // immer gives a new graph reference only when something changed, so one entry
 // per reference means each change is analysed once for every component.
@@ -48,7 +49,7 @@ function auditOf(graph: InfraGraph, disabled: readonly string[]): ScopedFinding[
   return findings;
 }
 
-function traceOf(graph: InfraGraph, request: TraceRequest): TraceResult {
+export function traceOf(graph: InfraGraph, request: TraceRequest): TraceResult {
   const cached = traces.get(request);
   if (cached?.graph === graph) return cached.result;
   const result = trace(graph, request);
@@ -76,11 +77,35 @@ export function useTraceResult(): TraceResult | null {
   return graph && request ? traceOf(graph, request) : null;
 }
 
+export interface DiagnosisGate {
+  /** Diagnose first is on for the open mission or incident. */
+  active: boolean;
+  /** Failure key of the current blocked trace. */
+  key: string | null;
+  /** A blocked trace whose failure the user has not located yet; its answer stays hidden. */
+  undiagnosed: boolean;
+  revealed: boolean;
+}
+
+export function useDiagnosisGate(): DiagnosisGate {
+  const result = useTraceResult();
+  const active = useLab((s) => s.missionId !== null && s.diagnosis.enabled);
+  const diagnosis = useLab((s) => s.diagnosis);
+  const key = result ? failureKey(result) : null;
+  return {
+    active,
+    key,
+    undiagnosed: active && key !== null && !isDiagnosed(diagnosis, key),
+    revealed: active && key !== null && isRevealed(diagnosis, key),
+  };
+}
+
 /** Topology draws the Internet node, so its path starts there for internet and laptop sources. */
 export function usePathHighlight(withInternet: boolean): PathHighlight | null {
   const result = useTraceResult();
-  return useMemo(
-    () => (result ? pathHighlight(result, withInternet) : null),
-    [result, withInternet],
-  );
+  const { undiagnosed } = useDiagnosisGate();
+  return useMemo(() => {
+    const highlight = result ? pathHighlight(result, withInternet) : null;
+    return highlight && undiagnosed ? neutralHighlight(highlight) : highlight;
+  }, [result, withInternet, undiagnosed]);
 }

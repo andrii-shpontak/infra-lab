@@ -18,6 +18,7 @@ import {
 import { kubernetesFiles } from './kubernetes';
 import { readmeFile } from './readme';
 import { terraformFiles } from './terraform';
+import { verifyScript } from './verify';
 import { resolveRoutes } from './routes';
 import type { GeneratedFile, GeneratorNote, GeneratorOutput } from './types';
 
@@ -154,6 +155,13 @@ export function generateProject(project: LabProject): GeneratorOutput {
         ...common,
       },
     );
+    files.push({
+      path: `${group.dir}/verify.sh`,
+      language: 'shell',
+      content: verifyScript(group),
+      spans: [],
+      ...common,
+    });
     if (composed.secrets.length > 0) {
       const env = dotenvFile(group, composed.secrets);
       files.push({

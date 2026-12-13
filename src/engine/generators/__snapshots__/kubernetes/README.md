@@ -27,6 +27,8 @@ k8s/
       secret.yaml
       service.yaml
       statefulset.yaml
+  cluster/
+    cluster-issuer.yaml
   overlays/
     production/
       api.env
@@ -63,5 +65,5 @@ The project has no DNS zones.
 
 ## Notes
 
-- edge asks cert-manager for a Let's Encrypt certificate (ClusterIssuer "letsencrypt"): install cert-manager and create that issuer, or the TLS secret edge-tls never appears.
+- edge asks cert-manager for a Let's Encrypt certificate through the ClusterIssuer "letsencrypt": apply k8s/cluster/ once, or the TLS secret edge-tls never appears.
 - k3s: k3s is not a managed service, so Terraform has no resource for it: create servers for the nodes and install k3s on them (https://docs.k3s.io/quick-start).

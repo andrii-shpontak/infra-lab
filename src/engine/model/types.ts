@@ -75,6 +75,15 @@ export interface AppPerformance {
   dbQueriesPerRequest: number;
   /** Connections each instance keeps open to its database, so `instances × dbPoolSize` must fit the database. */
   dbPoolSize: number;
+  /** Memory one instance reaches at its busiest; above `resources.memoryMb` the kernel kills it. */
+  peakMemoryMb: number;
+  logMbPerDay: number;
+}
+
+/** Docker json-file rotation: the log never grows beyond `maxSizeMb × maxFiles`. */
+export interface LogRotation {
+  maxSizeMb: number;
+  maxFiles: number;
 }
 
 /** Simulated only: compose has no autoscaler; an orchestrator (Kubernetes HPA, ECS) does this. */
@@ -105,6 +114,8 @@ export interface AppNode extends NodeBase {
   performance: AppPerformance;
   autoscaling: Autoscaling | null;
   release: ReleasePlan;
+  /** `null` is Docker's default: json-file without rotation, so the log grows forever. */
+  logging: LogRotation | null;
 }
 
 export type DatabaseEngine = 'postgres' | 'mysql' | 'redis' | 'mongo';
@@ -116,6 +127,14 @@ export interface DatabaseNode extends NodeBase {
   /** `null` means data lives in the container and dies with it. */
   volume: { sizeGb: number } | null;
   performance: DatabasePerformance;
+  backup: DatabaseBackup | null;
+}
+
+export interface DatabaseBackup {
+  schedule: 'hourly' | 'daily';
+  /** Where dumps land: a named volume dies with `docker compose down -v`, a host directory dies with the server. */
+  destination: 'named-volume' | 'host-directory' | 'object-storage';
+  retentionDays: number;
 }
 
 export interface DatabasePerformance {
@@ -267,6 +286,8 @@ export interface KubernetesCluster {
   ingressController: 'ingress-nginx' | 'traefik' | null;
   /** HPA reads CPU from metrics-server; without it autoscaling never acts. */
   metricsServer: boolean;
+  /** Whether cert-manager and a ClusterIssuer `letsencrypt` are installed; an Ingress with `tls: 'auto'` needs them. */
+  certManager: boolean;
 }
 
 export interface AlbListener {
@@ -289,6 +310,8 @@ export interface Host {
   provider: HostProvider;
   region: string;
   size: Resources;
+  /** System disk; only servers use it. */
+  diskGb: number;
   /** `null` for a machine without a public address, e.g. behind home NAT. */
   publicIp: string | null;
   interfaces: NetworkInterface[];
@@ -420,7 +443,7 @@ export interface NetworkPolicy {
 }
 
 export interface LabProject {
-  schemaVersion: 6;
+  schemaVersion: 7;
   id: string;
   name: string;
   createdAt: string;

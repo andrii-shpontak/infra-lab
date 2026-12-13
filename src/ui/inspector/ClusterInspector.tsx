@@ -264,6 +264,21 @@ function SettingsPane({ host }: { host: Cluster }) {
           }}
         />
       </Field>
+      <Field label="cert-manager">
+        <Toggle
+          label="cert-manager"
+          checked={kubernetes.certManager}
+          onChange={(on) => {
+            updateCluster(host, (draft) => {
+              draft.certManager = on;
+            });
+          }}
+        />
+        <p className="text-xs text-white/45">
+          Turns an Ingress with automatic TLS into a Let's Encrypt certificate; without it the
+          controller serves a self-signed one.
+        </p>
+      </Field>
       <p className="text-xs text-white/45">
         {nodes.length} node{nodes.length === 1 ? '' : 's'}:{' '}
         <span className="font-mono">{nodes.map((node) => node.name).join(', ')}</span>

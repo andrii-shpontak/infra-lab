@@ -1,4 +1,4 @@
-import type { EnvironmentId, HostId, NodeId } from '../model/types';
+import type { EnvironmentId, HostId, InfraGraph, NodeId } from '../model/types';
 import type { TraceLocation } from '../reachability/types';
 
 export type FileLanguage =
@@ -42,5 +42,22 @@ export interface ComposeImportResult {
   /** Ids of the services created in the graph. */
   nodeIds: NodeId[];
   /** Everything the import skipped or guessed, phrased for the user. */
+  notes: string[];
+}
+
+export type ProxyImportEngine = 'caddy' | 'nginx';
+
+export interface ProxyImportOptions {
+  engine: ProxyImportEngine;
+  /** `null` imports a design only: the proxy and any stand-in apps stay undeployed. */
+  hostId: HostId | null;
+  environmentId: EnvironmentId;
+}
+
+export interface ProxyImportResult {
+  /** The graph that was passed in, now holding the new nodes. */
+  graph: InfraGraph;
+  /** The proxy first, then the stand-in apps created for upstreams that match no service. */
+  nodeIds: NodeId[];
   notes: string[];
 }

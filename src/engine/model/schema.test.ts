@@ -84,7 +84,7 @@ describe('parseProject', () => {
     expect(error).toContain('graph.nodes.1.listen.0.port');
   });
   it('rejects an unknown schemaVersion', () => {
-    expect(errorOf({ ...sampleProject(), schemaVersion: 7 })).toBe('Unsupported schemaVersion 7');
+    expect(errorOf({ ...sampleProject(), schemaVersion: 8 })).toBe('Unsupported schemaVersion 8');
     expect(errorOf({ ...sampleProject(), schemaVersion: 0 })).toBe('Unsupported schemaVersion 0');
   });
   it('rejects a missing schemaVersion', () => {
@@ -454,7 +454,7 @@ describe('schema v1 migration', () => {
     const result = parseProject(sample());
     if (!result.ok) throw new Error(result.error);
     const { project } = result;
-    expect(project.schemaVersion).toBe(6);
+    expect(project.schemaVersion).toBe(7);
     expect(project.graph).toMatchObject({ hosts: [], networks: [], dnsZones: [] });
     expect(project.graph.environments).toEqual([
       { id: 'env-production', name: 'production', tier: 'production' },
@@ -490,9 +490,9 @@ describe('schema v1 migration', () => {
     const project = sampleProject();
     expect(migrateProject(project)).toEqual({ ok: true, value: project });
     expect(migrateProject(null)).toEqual({ ok: true, value: null });
-    expect(migrateProject({ schemaVersion: 7 })).toEqual({
+    expect(migrateProject({ schemaVersion: 8 })).toEqual({
       ok: false,
-      error: 'Unsupported schemaVersion 7',
+      error: 'Unsupported schemaVersion 8',
     });
   });
   it('tolerates a malformed v1 graph and lets the schema report it', () => {
@@ -506,7 +506,7 @@ describe('schema v2 migration', () => {
     const result = parseProject(structuredClone(v2MultiCloud));
     if (!result.ok) throw new Error(result.error);
     const { project } = result;
-    expect(project.schemaVersion).toBe(6);
+    expect(project.schemaVersion).toBe(7);
     expect(project.graph.environments).toEqual([
       { id: 'env-production', name: 'production', tier: 'production' },
     ]);
@@ -532,9 +532,9 @@ describe('schema v2 migration', () => {
     parseProject(input);
     expect(JSON.stringify(input)).toBe(before);
   });
-  it('chains from v1 through v2, v3, v4 and v5 to v6', () => {
+  it('chains from v1 through v2, v3, v4, v5 and v6 to v7', () => {
     const migrated = migrateProject(structuredClone(v1Fullstack));
-    expect(migrated.ok && migrated.value).toMatchObject({ schemaVersion: 6 });
+    expect(migrated.ok && migrated.value).toMatchObject({ schemaVersion: 7 });
   });
 });
 
@@ -543,7 +543,7 @@ describe('schema v3 migration', () => {
     const result = parseProject(structuredClone(v3Fullstack));
     if (!result.ok) throw new Error(result.error);
     const { project } = result;
-    expect(project.schemaVersion).toBe(6);
+    expect(project.schemaVersion).toBe(7);
     expect(project.graph.nodes.map((node) => node.name)).toEqual(
       v3Fullstack.graph.nodes.map((node) => node.name),
     );
@@ -557,6 +557,8 @@ describe('schema v3 migration', () => {
           cpuMsPerRequest: 20,
           dbQueriesPerRequest: 2,
           dbPoolSize: 10,
+          peakMemoryMb: Math.min(256, Math.round(node.resources.memoryMb / 2)),
+          logMbPerDay: 20,
         });
         expect(node.autoscaling).toBeNull();
         expect(node.release).toEqual({ strategy: 'recreate', migration: 'none' });
@@ -643,7 +645,7 @@ describe('schema v5 migration (from v4)', () => {
 
   it('keeps everything of a real v4 export and adds the cloud defaults', () => {
     const { graph, schemaVersion, layout } = migrated();
-    expect(schemaVersion).toBe(6);
+    expect(schemaVersion).toBe(7);
     expect(layout).toEqual(v4Clouds.layout);
     expect(graph.nodes.map((node) => node.name)).toEqual(
       v4Clouds.graph.nodes.map((node) => node.name),

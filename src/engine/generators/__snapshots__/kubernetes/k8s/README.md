@@ -13,6 +13,7 @@ base/ingress.yaml, base/hpa-<service>.yaml, base/networkpolicy-<name>.yaml
 base/kustomization.yaml
 overlays/<environment>/kustomization.yaml  (namespace, replicas, images, patches, secretGenerator)
 overlays/<environment>/<service>.env       (the real secret values, never committed)
+cluster/cluster-issuer.yaml         (ClusterIssuer, applied once per cluster)
 ```
 
 ## Apply
@@ -33,6 +34,8 @@ The Secrets in `base/` only list the keys with `${KEY}` placeholders. Each overl
 ## Before you apply
 
 - ingress-nginx is the ingress controller this cluster is meant to run; install it before applying.
+- The Ingress asks cert-manager for a Let's Encrypt certificate. Install cert-manager and create the ClusterIssuer before applying an overlay: `kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml`, wait until it is up with `kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=120s` (the webhook must answer before the ClusterIssuer is accepted), then `kubectl apply -f cluster/` ([installation](https://cert-manager.io/docs/installation/), [HTTP-01](https://cert-manager.io/docs/configuration/acme/http01/)).
+- `cluster/cluster-issuer.yaml` uses `admin@<your domain>` as the ACME contact address: replace it with a real address of your own: Let's Encrypt rejects example.com addresses with an invalidContact error.
 - The HorizontalPodAutoscaler reads CPU from metrics-server, which this cluster runs.
 - calico enforces the NetworkPolicies.
 
@@ -45,6 +48,9 @@ kubectl logs deploy/<service> -n production
 kubectl get svc -n production
 kubectl port-forward svc/<service> 8080:<port> -n production   # then: curl http://127.0.0.1:8080/
 kubectl get ingress -n production
+kubectl get clusterissuer                              # READY True
+kubectl get certificate -n production                  # READY True once Let's Encrypt validated the name
+kubectl get challenges -n production                   # pending means the HTTP-01 check fails
 kubectl get hpa -n production
 kubectl describe networkpolicy -n production
 ```

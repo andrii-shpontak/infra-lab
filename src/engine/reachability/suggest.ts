@@ -6,6 +6,7 @@ import type { InfraGraph, InfraNode } from '../model/types';
 import { parseReferences } from '../variables/references';
 import { resolveNodeVariables } from '../variables/resolve';
 import { parseTarget } from './target';
+import { privateUpstream } from './upstream';
 import type { TargetSuggestion, TraceRequest, TraceSource } from './types';
 
 function publicSuggestions(graph: InfraGraph): TargetSuggestion[] {
@@ -94,9 +95,15 @@ export function connectionRequest(graph: InfraGraph, edge: DependencyEdge): Trac
   if (edge.kind === 'route') {
     if (source.kind !== 'proxy') return null;
     const route = source.routes.find((r) => r.targetId === target.id);
-    return route === undefined
-      ? null
-      : { source: from, target: `http://${target.name}:${String(route.targetPort)}` };
+    if (route === undefined) return null;
+    const upstream = privateUpstream(graph, source, target, route.targetPort);
+    return {
+      source: from,
+      target:
+        upstream === null
+          ? `http://${target.name}:${String(route.targetPort)}`
+          : `http://${upstream.ip}:${String(upstream.hostPort)}`,
+    };
   }
 
   const resolved = resolveNodeVariables(graph, source.id);

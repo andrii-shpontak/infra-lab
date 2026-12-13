@@ -15,7 +15,7 @@ import { usePathHighlight } from '../analysis';
 import { EnvChip } from '../environments/EnvChip';
 import { liveBadge, TONE_BORDER, TONE_TEXT } from '../simulate/liveStats';
 import { useSim } from '../simulate/simStore';
-import { STATUS_RING } from '../tracePath';
+import { PATH_RING } from '../tracePath';
 import type {
   CloudflareFlowNode,
   HostFlowNode,
@@ -46,7 +46,7 @@ function Handles() {
 
 function useRing(id: string, selected: boolean): string {
   const status = usePathHighlight(true)?.statuses.get(id);
-  if (status) return STATUS_RING[status];
+  if (status) return PATH_RING[status];
   return selected ? 'border-violet-500 ring-1 ring-violet-500/60' : 'border-white/10';
 }
 

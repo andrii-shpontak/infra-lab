@@ -16,7 +16,7 @@ describe('schema v6 migration', () => {
     const result = parseProject(structuredClone(v5Clouds));
     if (!result.ok) throw new Error(result.error);
     const { project } = result;
-    expect(project.schemaVersion).toBe(6);
+    expect(project.schemaVersion).toBe(7);
     expect(project.graph.networkPolicies).toEqual([]);
     expect(project.layout).toEqual(v5Clouds.layout);
     expect(project.graph.nodes.map((node) => node.name)).toEqual(

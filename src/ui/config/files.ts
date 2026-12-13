@@ -63,14 +63,14 @@ export function spanAtLine(file: GeneratedFile, line: number): LineSpan | undefi
   return best;
 }
 
-const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+export const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
 /** The compose file explains a service best, then the proxy config that routes to it, then its secrets. */
-function rank(file: GeneratedFile): number {
+export function rank(file: Pick<GeneratedFile, 'path'>): number {
   const name = baseName(file.path);
   if (name === 'docker-compose.yml') return 0;
   if (name === 'docker-compose.local.yml') return 1;
-  if (name === '.env') return 3;
+  if (name === '.env' || /^readme(\.|$)/i.test(name)) return 3;
   return 2;
 }
 

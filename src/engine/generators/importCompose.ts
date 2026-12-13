@@ -33,6 +33,7 @@ const HANDLED_KEYS = new Set([
   'networks',
   'healthcheck',
   'deploy',
+  'logging',
   'restart',
 ]);
 
@@ -62,7 +63,7 @@ function parseImage(image: string): ImageRef {
   return { name: name.toLowerCase(), tag: tag ?? null };
 }
 
-function toNodeName(raw: string): string {
+export function toNodeName(raw: string): string {
   const cleaned = raw
     .toLowerCase()
     .replace(/[^a-z0-9-]/g, '-')
@@ -171,7 +172,7 @@ function linkServices(value: string, selfName: string, names: Map<string, string
   return result;
 }
 
-function dockerNetworkIds(host: Host, names: string[], random: Random): string[] {
+export function dockerNetworkIds(host: Host, names: string[], random: Random): string[] {
   const wanted = names.length > 0 ? names : ['default'];
   return wanted.map((name) => {
     const existing = host.dockerNetworks.find((network) => network.name === name);
@@ -297,7 +298,31 @@ function applyDeploy(node: AppNode, definition: YamlMap): void {
   const cpu = Number(limits['cpus']);
   if (Number.isFinite(cpu) && cpu > 0) node.resources.cpu = cpu;
   const memory = megabytes(limits['memory']);
-  if (memory !== null) node.resources.memoryMb = memory;
+  if (memory !== null) {
+    node.resources.memoryMb = memory;
+    // An imported limit says nothing about the peak: half of it keeps a small limit from being an OOM kill on arrival.
+    node.performance.peakMemoryMb = Math.min(256, Math.round(memory / 2));
+  }
+}
+
+/** Only json-file rotation is modelled; other drivers (`local`, `syslog`) have their own limits. */
+function applyLogging(node: AppNode, definition: YamlMap, notes: string[]): void {
+  const logging = definition['logging'];
+  if (!isRecord(logging)) return;
+  const driver = logging['driver'];
+  const options = logging['options'];
+  if (!isRecord(options)) return;
+  if (driver !== undefined && driver !== 'json-file') {
+    notes.push(`Skipped logging on ${node.name}: only the json-file driver is modelled.`);
+    return;
+  }
+  const maxSizeMb = megabytes(options['max-size']);
+  if (maxSizeMb === null) return;
+  const maxFiles = Number(options['max-file'] ?? 1);
+  node.logging = {
+    maxSizeMb,
+    maxFiles: Number.isInteger(maxFiles) && maxFiles > 0 ? maxFiles : 1,
+  };
 }
 
 function importVariables(
@@ -403,6 +428,7 @@ export function importCompose(
       if (command !== null) node.startCommand = command;
       applyHealthcheck(node, definition, notes);
       applyDeploy(node, definition);
+      applyLogging(node, definition, notes);
       if (definition['volumes'] !== undefined) {
         notes.push(`Skipped volumes on ${node.name}: the lab models volumes on databases only.`);
       }
@@ -411,7 +437,7 @@ export function importCompose(
         const mounted = Array.isArray(definition['volumes']) && definition['volumes'].length > 0;
         node.volume = mounted ? { sizeGb: 10 } : null;
       }
-      for (const key of ['command', 'healthcheck', 'deploy']) {
+      for (const key of ['command', 'healthcheck', 'deploy', 'logging']) {
         if (definition[key] !== undefined) {
           notes.push(`Skipped ${key} on ${node.name}: the lab models it on apps only.`);
         }

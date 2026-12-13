@@ -101,6 +101,7 @@ export function trace(graph: InfraGraph, request: TraceRequest): TraceResult {
     proxyDepth: 0,
     albTarget: false,
     edge: null,
+    acme: request.purpose === 'acme',
   };
   const outcome = start(run, source, sourceNode);
   return { request, target: parsed, hops: run.hops, outcome };

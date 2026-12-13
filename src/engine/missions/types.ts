@@ -42,6 +42,23 @@ export interface Mission {
   hints: string[];
   /** Shown when every goal is done. */
   lessons: MissionLesson[];
+  /** Set for generated incidents, which show an alert instead of a brief and a post-mortem at the end. */
+  incident?: IncidentInfo;
+}
+
+export interface IncidentRootCause {
+  title: string;
+  explanation: string;
+  fix: string;
+  docsUrl: string;
+}
+
+export interface IncidentInfo {
+  code: string;
+  level: 1 | 2 | 3;
+  /** Paragraphs shown instead of the brief. */
+  alert: string[];
+  rootCauses: IncidentRootCause[];
 }
 
 export interface GoalStatus extends GoalResult {

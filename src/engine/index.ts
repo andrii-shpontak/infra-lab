@@ -123,10 +123,12 @@ export { addEnvironment, renameEnvironment, removeEnvironment } from './environm
 export { diffEnvironments } from './environments/diff';
 export { promoteChanges } from './environments/promote';
 export * from './environments/types';
+export * from './resources';
 export * from './audit/types';
 export { AUDIT_RULES } from './audit/rules';
 export { runAudit } from './audit/run';
-export { generateProject, importCompose } from './generators';
+export { generateProject, importCompose, importProxyConfig } from './generators';
+export * from './generators/diff';
 export * from './generators/types';
 export * from './missions/types';
 export { evaluateMission } from './missions/evaluate';
@@ -160,3 +162,5 @@ export {
 } from './share/link';
 export { runCommand } from './terminal/run';
 export type { TerminalContext, TerminalResult, TerminalVantage } from './terminal/types';
+export * from './cost/estimate';
+export { EUR_TO_USD, PRICES_CHECKED_AT, PRICING_PAGES } from './cost/prices';

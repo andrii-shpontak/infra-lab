@@ -1,5 +1,7 @@
 import {
   importCompose,
+  importProxyConfig,
+  type ProxyImportEngine,
   type HostId,
   type InfraGraph,
   type InfraNode,
@@ -41,6 +43,34 @@ export function previewImport(
     services: copy.nodes
       .filter((node) => created.has(node.id))
       .map((node) => ({ name: node.name, kind: node.kind, detail: detailOf(node) })),
+    notes: result.notes,
+  };
+}
+
+export function previewProxyImport(
+  graph: InfraGraph,
+  text: string,
+  engine: ProxyImportEngine,
+  environmentId: string,
+  hostId: HostId | null,
+): ImportPreview {
+  const copy = structuredClone(graph);
+  const result = importProxyConfig(
+    copy,
+    text,
+    { engine, hostId, environmentId },
+    createCounterRandom(),
+  );
+  if ('error' in result) return result;
+  const created = new Set(result.nodeIds);
+  return {
+    services: copy.nodes
+      .filter((node) => created.has(node.id))
+      .map((node) => ({
+        name: node.name,
+        kind: node.kind,
+        detail: node.kind === 'proxy' ? `${String(node.routes.length)} routes` : detailOf(node),
+      })),
     notes: result.notes,
   };
 }

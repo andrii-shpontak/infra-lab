@@ -113,6 +113,25 @@ describe('importCompose', () => {
     expect(db.variables.find((v) => v.key === 'POSTGRES_PASSWORD')?.secret).toBe(true);
   });
 
+  it('lowers the peak memory with a small imported limit so the app does not OOM', () => {
+    const graph = graphOf();
+    importInto(
+      graph,
+      `
+services:
+  api:
+    image: ghcr.io/acme/api:1.2
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+`,
+    );
+    const api = byName(graph, 'api');
+    expect(api.kind === 'app' && api.resources.memoryMb).toBe(128);
+    expect(api.kind === 'app' && api.performance.peakMemoryMb).toBe(64);
+  });
+
   it('reports what it skipped or guessed', () => {
     const result = importInto(graphOf(), STACK);
     expect(result.notes).toEqual(
@@ -229,5 +248,53 @@ describe('importCompose', () => {
       }
       expect(imported.variables.map((v) => v.key)).toEqual(node.variables.map((v) => v.key));
     }
+  });
+
+  describe('logging', () => {
+    const importApi = (logging: string) => {
+      const graph = graphOf();
+      const result = importInto(
+        graph,
+        `services:\n  api:\n    image: ghcr.io/acme/api:1\n${logging}`,
+      );
+      const api = byName(graph, 'api');
+      if (api.kind !== 'app') throw new Error('app expected');
+      return { api, result };
+    };
+
+    it('reads max-size and max-file from the json-file options', () => {
+      const { api, result } = importApi(
+        '    logging:\n      driver: json-file\n      options:\n        max-size: "10m"\n        max-file: "3"\n',
+      );
+      expect(api.logging).toEqual({ maxSizeMb: 10, maxFiles: 3 });
+      expect(result.notes.join('\n')).not.toContain('logging');
+    });
+
+    it('defaults max-file to 1 like Docker and leaves logging off without options', () => {
+      expect(
+        importApi('    logging:\n      options:\n        max-size: 50m\n').api.logging,
+      ).toEqual({ maxSizeMb: 50, maxFiles: 1 });
+      expect(importApi('    restart: always\n').api.logging).toBeNull();
+    });
+
+    it('notes a driver the lab does not model', () => {
+      const { api, result } = importApi('    logging:\n      driver: syslog\n      options: {}\n');
+      expect(api.logging).toBeNull();
+      expect(result.notes.join('\n')).toContain('only the json-file driver');
+    });
+
+    it('round-trips through the generator', () => {
+      const project = proxyProject('caddy');
+      const original = project.graph.nodes.find((node) => node.name === 'api');
+      if (original?.kind !== 'app') throw new Error('api expected');
+      original.logging = { maxSizeMb: 25, maxFiles: 4 };
+      const compose = generateProject(project).files.find(
+        (file) => file.path === 'servers/hetzner/production/docker-compose.yml',
+      );
+      const graph = graphOf();
+      importInto(graph, compose?.content ?? '');
+      const imported = byName(graph, 'api');
+      expect(imported.kind === 'app' && imported.logging).toEqual({ maxSizeMb: 25, maxFiles: 4 });
+    });
   });
 });

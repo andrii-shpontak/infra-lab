@@ -77,3 +77,34 @@ body {
     stroke-dashoffset: 0;
   }
 }
+
+@keyframes packet-burst {
+  from {
+    transform: translate(-50%, -50%) scale(0.3);
+    opacity: 1;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(2.2);
+    opacity: 0.35;
+  }
+}
+
+.packet-burst {
+  animation: packet-burst 0.6s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .packet-burst {
+    animation: none;
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* iOS Safari zooms the page when a focused field is below 16px. */
+@media (width < 48rem) {
+  input:not([type='checkbox'], [type='radio'], [type='range']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

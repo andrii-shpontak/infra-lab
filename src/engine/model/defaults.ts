@@ -15,7 +15,11 @@ export const DEFAULT_APP_PERFORMANCE: AppPerformance = {
   cpuMsPerRequest: 20,
   dbQueriesPerRequest: 2,
   dbPoolSize: 10,
+  peakMemoryMb: 256,
+  logMbPerDay: 20,
 };
+
+export const DEFAULT_DISK_GB = 40;
 
 export const DEFAULT_RELEASE: ReleasePlan = { strategy: 'recreate', migration: 'none' };
 
@@ -61,5 +65,6 @@ export function defaultKubernetesCluster(poolId: string): KubernetesCluster {
     nodePools: [{ id: poolId, name: 'default', count: 2, size: { cpu: 2, memoryMb: 4096 } }],
     ingressController: null,
     metricsServer: false,
+    certManager: false,
   };
 }

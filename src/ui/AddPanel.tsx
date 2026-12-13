@@ -8,6 +8,7 @@ import {
   Network,
   Scale,
   Server,
+  X,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -57,7 +58,7 @@ const DISTRIBUTIONS: { label: string; value: KubernetesCluster['distribution'] }
 ];
 
 const entryClass =
-  'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/80 hover:bg-white/5 disabled:opacity-40';
+  'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/80 hover:bg-white/5 disabled:opacity-40 max-md:py-2.5';
 
 function ClusterEntry({ disabled }: { disabled: boolean }) {
   const [open, setOpen] = useState(false);
@@ -187,7 +188,7 @@ const GROUPS: { title: string; entries: Entry[] }[] = [
   },
 ];
 
-export function AddPanel() {
+export function AddPanel({ onClose }: { onClose?: () => void }) {
   const flow = useReactFlow();
   const dom = useOptionsStore((s) => s.domNode);
   const hasProject = useLab((s) => s.project !== null);
@@ -216,9 +217,26 @@ export function AddPanel() {
       onMouseDown={(event) => {
         event.preventDefault();
       }}
-      className="w-[200px] shrink-0 space-y-5 overflow-y-auto border-r border-white/10 bg-[#11111a] p-3"
+      onClick={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('button:not([aria-expanded])')
+        ) {
+          onClose?.();
+        }
+      }}
+      className="shrink-0 space-y-5 overflow-y-auto border-white/10 bg-[#11111a] p-3 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:max-h-[70dvh] max-md:rounded-t-xl max-md:border-t md:w-[200px] md:border-r"
     >
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-white/40">Add</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-white/40">Add</h2>
+        <button
+          type="button"
+          aria-label="Close add panel"
+          className="flex size-10 items-center justify-center rounded-md text-white/60 hover:bg-white/10 md:hidden"
+        >
+          <X className="size-5" />
+        </button>
+      </div>
       {view === 'topology' &&
         TOPOLOGY_GROUPS.map((group) => (
           <section key={group.title} className="space-y-1">
@@ -246,7 +264,7 @@ export function AddPanel() {
               key={entry.label}
               type="button"
               disabled={!hasProject}
-              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/80 hover:bg-white/5 disabled:opacity-40"
+              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/80 hover:bg-white/5 disabled:opacity-40 max-md:py-2.5"
               onClick={() => {
                 addService(entry.spec);
               }}

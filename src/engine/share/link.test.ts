@@ -104,4 +104,19 @@ describe('share link', () => {
       error: 'This link is too large to open, ask for an exported file.',
     });
   });
+
+  it('opens a link made before schema v7 and fills in the new fields', () => {
+    const legacy = JSON.parse(JSON.stringify(projectWithSecret())) as Record<string, unknown>;
+    legacy['schemaVersion'] = 6;
+    const graph = legacy['graph'] as { nodes: Record<string, unknown>[] };
+    for (const node of graph.nodes) delete node['backup'];
+    const payload = btoa(String.fromCharCode(...deflateSync(strToU8(JSON.stringify(legacy)))))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replace(/=+$/, '');
+    const decoded = decodeShareHash(`#p=${payload}`);
+    if (!decoded.ok) throw new Error(decoded.error);
+    expect(decoded.project.schemaVersion).toBe(7);
+    expect(decoded.project.graph.nodes[0]).toMatchObject({ backup: null });
+  });
 });

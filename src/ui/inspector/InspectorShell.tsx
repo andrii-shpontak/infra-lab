@@ -1,11 +1,31 @@
+import { X } from 'lucide-react';
 import { Tabs } from 'radix-ui';
 import { useEffect, type ReactNode } from 'react';
+import { labStore } from '../../store';
 import { consumeRequestedTab, useRequestedTab } from './requestedTab';
 
 export interface InspectorTab {
   id: string;
   label: string;
   content: ReactNode;
+}
+
+export const inspectorFrame =
+  'flex shrink-0 flex-col border-white/10 bg-[#11111a] max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:max-h-[85dvh] max-md:rounded-t-xl max-md:border-t md:w-[380px] md:border-l';
+
+export function CloseSheetButton() {
+  return (
+    <button
+      type="button"
+      aria-label="Close inspector"
+      className="flex size-10 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white md:hidden"
+      onClick={() => {
+        labStore.getState().select(null);
+      }}
+    >
+      <X className="size-5" />
+    </button>
+  );
 }
 
 export function InspectorShell({
@@ -29,13 +49,16 @@ export function InspectorShell({
     if (requestedSeq !== undefined) consumeRequestedTab(requestedSeq);
   }, [requestedSeq]);
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col border-l border-white/10 bg-[#11111a]">
-      <div className="border-b border-white/10 px-4 py-3">
-        <p className="text-xs uppercase tracking-wide text-white/40">{eyebrow}</p>
-        <h2 className="flex items-center gap-2 font-mono text-base font-semibold">
-          <span className="truncate">{title}</span>
-          {badge}
-        </h2>
+    <aside className={inspectorFrame}>
+      <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs uppercase tracking-wide text-white/40">{eyebrow}</p>
+          <h2 className="flex items-center gap-2 font-mono text-base font-semibold">
+            <span className="truncate">{title}</span>
+            {badge}
+          </h2>
+        </div>
+        <CloseSheetButton />
       </div>
       <Tabs.Root
         key={`${resetKey}:${String(forThis?.seq ?? 0)}`}

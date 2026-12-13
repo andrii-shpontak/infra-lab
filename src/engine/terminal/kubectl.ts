@@ -4,11 +4,22 @@ import {
   kubernetesAddresses,
   type Cluster,
 } from '../graph/kubernetes';
-import type { Environment, InfraNode, NetworkPolicy } from '../model/types';
-import { columns, hex } from './format';
+import type { Environment, InfraGraph, InfraNode, NetworkPolicy } from '../model/types';
+import { containerState } from '../resources/state';
+import {
+  certificatesOf,
+  certificateTable,
+  challengeTable,
+  clusterIssuerTable,
+  describeCertificate,
+  hasClusterIssuer,
+} from './certManager';
+import { columns, hash, hex } from './format';
+import { containerLogs, splitTail } from './logs';
 import { currentHost, failure, output, type TerminalContext, type TerminalResult } from './types';
 
-type Kind = 'pods' | 'services' | 'ingress' | 'networkpolicy';
+type Kind =
+  'pods' | 'services' | 'ingress' | 'networkpolicy' | 'clusterissuer' | 'certificate' | 'challenge';
 
 const KINDS: Record<string, Kind> = {
   pods: 'pods',
@@ -23,6 +34,14 @@ const KINDS: Record<string, Kind> = {
   networkpolicy: 'networkpolicy',
   networkpolicies: 'networkpolicy',
   netpol: 'networkpolicy',
+  clusterissuer: 'clusterissuer',
+  clusterissuers: 'clusterissuer',
+  certificate: 'certificate',
+  certificates: 'certificate',
+  cert: 'certificate',
+  certs: 'certificate',
+  challenge: 'challenge',
+  challenges: 'challenge',
 };
 
 const PREFIX: Record<Kind, string> = {
@@ -30,7 +49,16 @@ const PREFIX: Record<Kind, string> = {
   services: 'service/',
   ingress: 'ingress.networking.k8s.io/',
   networkpolicy: 'networkpolicy.networking.k8s.io/',
+  clusterissuer: 'clusterissuer.cert-manager.io/',
+  certificate: 'certificate.cert-manager.io/',
+  challenge: 'challenge.acme.cert-manager.io/',
 };
+
+const CERT_MANAGER_KINDS: readonly (Kind | undefined)[] = [
+  'clusterissuer',
+  'certificate',
+  'challenge',
+];
 
 const isIngressResource = (node: InfraNode): boolean =>
   node.kind === 'proxy' && node.engine === 'ingress';
@@ -65,8 +93,69 @@ function policyNames(policies: NetworkPolicy[]): { name: string; policy: Network
   });
 }
 
+/** A pod that keeps being killed shows a growing restart count with the time of the last one. */
+const restartsOf = (podName: string): string =>
+  `${String(4 + (hash(`${podName}:restarts`) % 12))} (${String(1 + (hash(`${podName}:ago`) % 4))}m ago)`;
+
+function describePod(
+  graph: InfraGraph,
+  environment: Environment,
+  node: InfraNode,
+  name: string,
+): string {
+  const state = containerState(graph, node);
+  const app = node.kind === 'app' ? node : null;
+  const image =
+    app === null
+      ? node.kind === 'database'
+        ? `${node.engine}:${node.version}`
+        : node.name
+      : app.source.type === 'image'
+        ? app.source.image
+        : `${environment.name}-${node.name}`;
+  const lines = [
+    `Name:             ${name}`,
+    `Namespace:        ${environment.name}`,
+    `Labels:           ${label(node.name)}`,
+    'Status:           Running',
+    'Containers:',
+    `  ${node.name}:`,
+    `    Image:          ${image}`,
+  ];
+  if (state.status === 'restarting') {
+    const oom = state.reason !== 'disk-full';
+    lines.push(
+      '    State:          Waiting',
+      '      Reason:       CrashLoopBackOff',
+      '    Last State:     Terminated',
+      `      Reason:       ${oom ? 'OOMKilled' : 'Error'}`,
+      `      Exit Code:    ${String(state.exitCode)}`,
+      '    Ready:          False',
+      `    Restart Count:  ${restartsOf(name).split(' ')[0] ?? '1'}`,
+    );
+  } else {
+    lines.push('    State:          Running', '    Ready:          True', '    Restart Count:  0');
+  }
+  if (app !== null) {
+    const limits = [
+      `      cpu:     ${String(Math.round(app.resources.cpu * 1000))}m`,
+      `      memory:  ${String(app.resources.memoryMb)}Mi`,
+    ];
+    lines.push('    Limits:', ...limits, '    Requests:', ...limits);
+  }
+  lines.push('Events:');
+  lines.push(
+    state.status === 'restarting'
+      ? '  Type     Reason   Age                From     Message\n  Warning  BackOff  2m (x12 over 6m)   kubelet  Back-off restarting failed container'
+      : '  <none>',
+  );
+  return lines.join('\n');
+}
+
+type NamespacedKind = Exclude<Kind, 'clusterissuer'>;
+
 interface Section {
-  kind: Kind;
+  kind: NamespacedKind;
   names: string[];
   table: string[][];
 }
@@ -75,7 +164,7 @@ function section(
   ctx: TerminalContext,
   cluster: Cluster,
   environment: Environment,
-  kind: Kind,
+  kind: NamespacedKind,
 ): Section {
   const graph = ctx.project.graph;
   const nodes = graph.nodes.filter(
@@ -83,9 +172,14 @@ function section(
   );
   const addresses = kubernetesAddresses(graph);
   if (kind === 'pods') {
-    const rows = nodes.flatMap((node) =>
-      podNames(node).map((name) => [name, '1/1', 'Running', '0', '2d']),
-    );
+    const rows = nodes.flatMap((node) => {
+      const crashing = containerState(graph, node).status === 'restarting';
+      return podNames(node).map((name) =>
+        crashing
+          ? [name, '0/1', 'CrashLoopBackOff', restartsOf(name), '2d']
+          : [name, '1/1', 'Running', '0', '2d'],
+      );
+    });
     return {
       kind,
       names: rows.map((row) => row[0] ?? ''),
@@ -141,6 +235,12 @@ function section(
       table: [['NAME', 'CLASS', 'HOSTS', 'ADDRESS', 'PORTS', 'AGE'], ...rows],
     };
   }
+  if (kind === 'certificate' || kind === 'challenge') {
+    const certificates = certificatesOf(graph, cluster, environment);
+    const table =
+      kind === 'certificate' ? certificateTable(certificates) : challengeTable(certificates);
+    return { kind, names: table.slice(1).map((row) => row[0] ?? ''), table };
+  }
   const named = policyNames(
     graph.networkPolicies.filter((p) => p.environmentId === environment.id),
   );
@@ -193,6 +293,47 @@ function describePolicy(
   return lines.join('\n');
 }
 
+function kubectlLogs(
+  ctx: TerminalContext,
+  cluster: Cluster,
+  name: string | undefined,
+  namespace: string,
+  tail: number | null,
+): TerminalResult {
+  const graph = ctx.project.graph;
+  const environment = graph.environments.find((candidate) => candidate.name === namespace);
+  if (name === undefined) {
+    return failure(
+      "error: expected 'logs [-f] [-p] (POD | TYPE/NAME) [-c CONTAINER]'.",
+      'Give a pod name from kubectl get pods, or deploy/<name>.',
+    );
+  }
+  const nodes =
+    environment === undefined
+      ? []
+      : graph.nodes.filter(
+          (node) =>
+            node.environmentId === environment.id &&
+            node.placement?.hostId === cluster.id &&
+            !isIngressResource(node),
+        );
+  const bare = name.replace(/^(pod|po|pods)\//, '');
+  const deployment = /^(deploy|deployment|deployments|sts|statefulset)\/(.+)$/.exec(name)?.[2];
+  const node = nodes.find((candidate) =>
+    deployment === undefined ? podNames(candidate).includes(bare) : candidate.name === deployment,
+  );
+  if (node === undefined) {
+    return failure(
+      `Error from server (NotFound): pods "${name}" not found`,
+      environment === undefined
+        ? `There is no namespace "${namespace}": namespaces here are the environments (${graph.environments.map((e) => e.name).join(', ')}). Add -n <environment>.`
+        : `No such pod in ${namespace}. kubectl get pods -n ${namespace} lists the names; deploy/<name> picks one of a deployment's pods.`,
+    );
+  }
+  const lines = containerLogs(graph, node, { simEvents: ctx.simEvents ?? null });
+  return output((tail === null ? lines : lines.slice(Math.max(0, lines.length - tail))).join('\n'));
+}
+
 export function kubectl(ctx: TerminalContext, args: string[]): TerminalResult {
   const host = currentHost(ctx);
   if (!isCluster(host)) {
@@ -204,42 +345,94 @@ export function kubectl(ctx: TerminalContext, args: string[]): TerminalResult {
     );
   }
   const graph = ctx.project.graph;
+  const { tail, rest: kubectlArgs } = splitTail(args, false);
   const words: string[] = [];
   let namespace: string | null = null;
   let all = false;
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? '';
-    if (arg === '-n' || arg === '--namespace') namespace = args[(index += 1)] ?? null;
+  for (let index = 0; index < kubectlArgs.length; index += 1) {
+    const arg = kubectlArgs[index] ?? '';
+    if (arg === '-n' || arg === '--namespace') namespace = kubectlArgs[(index += 1)] ?? null;
     else if (arg.startsWith('--namespace=')) namespace = arg.slice('--namespace='.length);
     else if (arg === '-A' || arg === '--all-namespaces') all = true;
     else if (arg === '-o') index += 1;
     else if (!arg.startsWith('-')) words.push(arg);
   }
   const [verb, resource, ...rest] = words;
+  if (verb === 'logs') return kubectlLogs(ctx, host, resource, namespace ?? 'default', tail);
   if (verb !== 'get' && verb !== 'describe') {
     return failure(
       `error: unknown command "${verb ?? ''}" for "kubectl"`,
-      'This terminal answers kubectl get pods,svc,ingress,networkpolicy and kubectl describe networkpolicy, with -n <environment>.',
+      'This terminal answers kubectl get pods,svc,ingress,networkpolicy, kubectl describe pod|networkpolicy and kubectl logs <pod|deploy/name>, with -n <environment>.',
     );
   }
   const kinds = (resource ?? '').split(',').map((word) => KINDS[word.toLowerCase()]);
   if (resource === undefined || kinds.some((kind) => kind === undefined)) {
     return failure(
       `error: the server doesn't have a resource type "${resource ?? ''}"`,
-      'Supported resource types: pods, svc, ingress, networkpolicy (comma-separated for get).',
+      'Supported resource types: pods, svc, ingress, networkpolicy, and with cert-manager clusterissuer, certificate, challenges (comma-separated for get).',
     );
   }
   const wanted = kinds.filter((kind): kind is Kind => kind !== undefined);
+  if (!host.kubernetes.certManager && kinds.some((kind) => CERT_MANAGER_KINDS.includes(kind))) {
+    const missing = resource
+      .split(',')
+      .find((word) => CERT_MANAGER_KINDS.includes(KINDS[word.toLowerCase()]));
+    return failure(
+      `error: the server doesn't have a resource type "${missing ?? resource}"`,
+      `${host.name} has no cert-manager, so its API has no ClusterIssuer, Certificate or Challenge types. Install cert-manager (turn it on in the cluster settings); it is what turns an Ingress's tls section into a certificate.`,
+    );
+  }
   const environments = all
     ? graph.environments
     : graph.environments.filter((environment) => environment.name === (namespace ?? 'default'));
   const shown = namespace ?? 'default';
 
   if (verb === 'describe') {
+    if (wanted.length === 1 && wanted[0] === 'pods') {
+      const pods = environments.flatMap((environment) =>
+        graph.nodes
+          .filter(
+            (node) =>
+              node.environmentId === environment.id &&
+              node.placement?.hostId === host.id &&
+              !isIngressResource(node),
+          )
+          .flatMap((node) =>
+            podNames(node)
+              .filter((name) => rest[0] === undefined || rest[0] === name || rest[0] === node.name)
+              .map((name) => describePod(graph, environment, node, name)),
+          ),
+      );
+      if (pods.length > 0) return output(pods.join('\n\n'));
+      return failure(
+        rest[0] === undefined
+          ? `No resources found in ${shown} namespace.`
+          : `Error from server (NotFound): pods "${rest[0]}" not found`,
+        environments.length === 0
+          ? `There is no namespace "${shown}": namespaces here are the environments (${graph.environments.map((e) => e.name).join(', ')}). Add -n <environment>.`
+          : `No such pod in ${shown}. kubectl get pods -n ${shown} lists the names.`,
+      );
+    }
+    if (wanted.length === 1 && wanted[0] === 'certificate') {
+      const found = environments.flatMap((environment) =>
+        certificatesOf(graph, host, environment)
+          .filter(({ name }) => rest[0] === undefined || rest[0] === name)
+          .map((certificate) => describeCertificate(environment, certificate)),
+      );
+      if (found.length > 0) return output(found.join('\n\n'));
+      return failure(
+        rest[0] === undefined
+          ? `No resources found in ${shown} namespace.`
+          : `Error from server (NotFound): certificates.cert-manager.io "${rest[0]}" not found`,
+        environments.length === 0
+          ? `There is no namespace "${shown}": namespaces here are the environments (${graph.environments.map((e) => e.name).join(', ')}). Add -n <environment>.`
+          : `A Certificate is named <ingress>-tls after the TLS secret of an Ingress with automatic TLS. kubectl get certificates -n ${shown} lists them.`,
+      );
+    }
     if (wanted.length !== 1 || wanted[0] !== 'networkpolicy') {
       return failure(
-        'error: only kubectl describe networkpolicy is supported',
-        'describe is limited to network policies here: they are what decides which pods can talk.',
+        'error: only kubectl describe pod, networkpolicy and certificate are supported',
+        'describe is limited to pods (why they restart), network policies (which pods can talk) and certificates (why one is not issued) here.',
       );
     }
     const found = environments.flatMap((environment) =>
@@ -259,8 +452,18 @@ export function kubectl(ctx: TerminalContext, args: string[]): TerminalResult {
   }
 
   const blocks: string[] = [];
+  if (wanted.includes('clusterissuer')) {
+    if (hasClusterIssuer(graph, host)) blocks.push(columns(clusterIssuerTable()));
+    else if (wanted.length === 1) {
+      return failure(
+        'No resources found',
+        'cert-manager is installed, but no ClusterIssuer exists: create one named letsencrypt (kubectl apply -f k8s/cluster/) for the Ingresses that ask for it.',
+      );
+    }
+  }
   for (const environment of environments) {
     const sections = wanted
+      .filter((kind): kind is NamespacedKind => kind !== 'clusterissuer')
       .map((kind) => section(ctx, host, environment, kind))
       .filter((candidate) => candidate.names.length > 0);
     const prefixed = wanted.length > 1;

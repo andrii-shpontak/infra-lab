@@ -1,5 +1,6 @@
 import { connectionRequest, deriveEdges } from '../../engine';
 import { labStore, useLab } from '../../store';
+import { CloseSheetButton, inspectorFrame } from './InspectorShell';
 
 export function EdgeInspector({ edgeId }: { edgeId: string }) {
   const graph = useLab((s) => s.project?.graph);
@@ -11,12 +12,15 @@ export function EdgeInspector({ edgeId }: { edgeId: string }) {
   const request = connectionRequest(graph, edge);
 
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col border-l border-white/10 bg-[#11111a]">
-      <div className="border-b border-white/10 px-4 py-3">
-        <p className="text-xs uppercase tracking-wide text-white/40">{edge.kind} dependency</p>
-        <h2 className="truncate font-mono text-base font-semibold">
-          {source.name} → {target.name}
-        </h2>
+    <aside className={inspectorFrame}>
+      <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs uppercase tracking-wide text-white/40">{edge.kind} dependency</p>
+          <h2 className="truncate font-mono text-base font-semibold">
+            {source.name} → {target.name}
+          </h2>
+        </div>
+        <CloseSheetButton />
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <div className="space-y-1">

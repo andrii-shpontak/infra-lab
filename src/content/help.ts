@@ -26,6 +26,7 @@ export type HelpTopic =
   | 'environmentIsolation'
   | 'configView'
   | 'composeImport'
+  | 'proxyImport'
   | 'missions'
   | 'loadBalancing'
   | 'healthChecks'
@@ -194,6 +195,11 @@ export const HELP: Record<HelpTopic, HelpEntry> = {
     title: 'Import docker-compose.yml',
     body: 'Turns the services of a compose file into cards in the active environment. Images decide the type (postgres, redis, caddy and so on become databases and proxies), environment variables become variables, and a value that points at another service, like postgres://db:5432, becomes a reference so the arrow appears. Anything the lab does not model, such as depends_on or labels, is skipped and listed as a note.',
     docsUrl: 'https://docs.docker.com/reference/compose-file/services/',
+  },
+  proxyImport: {
+    title: 'Import a Caddyfile or nginx.conf',
+    body: 'Builds one proxy card with its routes from a config you already have. Sites and server blocks become hosts, handle and location blocks become path prefixes, and upstream names that match a service in the environment become targets; an unknown name gets a stand-in app you can reconfigure. Several upstreams under one host and path become a load-balanced pool. localhost upstreams are a trap: inside a container, localhost is the proxy itself, so use the service name instead. Directives the lab does not model are skipped and listed as notes.',
+    docsUrl: 'https://caddyserver.com/docs/caddyfile/directives/reverse_proxy',
   },
   missions: {
     title: 'Missions',
